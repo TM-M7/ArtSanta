@@ -1,0 +1,16 @@
+services:
+  santa:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-8080}:8000"
+    environment:
+      DEMO: "${DEMO:-0}"
+      HTTPS: "${HTTPS:-1}"
+      BOT_NAME: "${BOT_NAME:-}"
+      HOOK_SECRET: "${HOOK_SECRET:-}"
+      ADMIN_IDS: "${ADMIN_IDS:-}"
+    volumes:
+      - gallery:/data
+volumes:
+  gallery:
