@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,11 @@ class Exchange(unittest.TestCase):
         import sqlite3
 
         target = Path(self.tmp.name) / "test.db"
-        with sqlite3.connect(app.path) as source, sqlite3.connect(target) as copy:
+        with (
+            closing(sqlite3.connect(app.path)) as source,
+            closing(sqlite3.connect(target)) as copy,
+            copy,
+        ):
             for (sql,) in source.execute(
                 "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type DESC"
             ):
@@ -50,7 +55,10 @@ class Exchange(unittest.TestCase):
             json={"message": msg},
             headers={"X-Telegram-Bot-Api-Secret-Token": self.key},
         )
-        return re.search(r"\d{6}", res.json["text"])[0]
+        code = re.search(r"\d{6}", res.json["text"])[0]
+        button = res.json["reply_markup"]["inline_keyboard"][0][0]
+        self.assertEqual(button["copy_text"]["text"], code)
+        return code
 
     def login(self, id):
         c = self.app.test_client()

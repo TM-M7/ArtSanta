@@ -242,6 +242,7 @@ def telegram():
     if chat.get("type") != "private" or not tg or msg.get("from", {}).get("id") != tg:
         return {}
     text = msg.get("text", "")
+    code = None
     reply = f"Твой Telegram ID — {tg}. Для входа запроси код на сайте АртСанта."
     if text.startswith("/start "):
         cid = text[7:]
@@ -256,12 +257,19 @@ def telegram():
         code = f"{secrets.randbelow(1000000):06d}"
         run("UPDATE challenge SET tg=?,code=? WHERE id=?", tg, otp(cid, code), cid)
         reply = f"Код АртСанты — {code}. Действует до 5 минут с момента запроса. Вводи только на сайте, где сам запросил вход. Никому не пересылай."
-    return {
+    response = {
         "method": "sendMessage",
         "chat_id": tg,
         "text": reply,
         "protect_content": True,
     }
+    if code is not None:
+        response["reply_markup"] = {
+            "inline_keyboard": [
+                [{"text": "Скопировать код", "copy_text": {"text": code}}]
+            ]
+        }
+    return response
 
 
 def field(key, n, required=False):
