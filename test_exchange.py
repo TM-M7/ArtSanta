@@ -135,3 +135,96 @@ class Exchange(unittest.TestCase):
         self.assertEqual(self.guest.get("/api").json["posts"], [])
         self.post(a, "/staff/reveal")
         self.assertEqual(len(self.guest.get("/api").json["posts"]), 4)
+
+    def chat(self, tg, text="", handle="", **extra):
+        msg = {
+            "chat": {"type": "private", "id": tg},
+            "from": {"id": tg, "username": handle},
+            "text": text,
+            **extra,
+        }
+        res = self.guest.post(
+            "/telegram",
+            json={"message": msg},
+            headers={"X-Telegram-Bot-Api-Secret-Token": self.key},
+        )
+        self.assertEqual(res.status_code, 200)
+        return res.json.get("text", "")
+
+    def test_number(self):
+        a = self.login(100)
+
+        def csv_file(row):
+            return io.BytesIO(
+                (
+                    "Никнейм участника,Ссылка на него,Номер участника,Пара 1\n" + row
+                ).encode()
+            ), "table.csv"
+
+        self.post(self.guest, "/staff/roster", 401)
+        self.assertEqual(
+            self.post(
+                a, "/staff/roster", csv=csv_file("N,- @Snow_fox,10,10→41\nB,-,11\n,,12")
+            )["count"],
+            1,
+        )
+        self.post(
+            a, "/staff/roster", 400, csv=csv_file("N,@Snow_fox,11\nZ,@snow_fox,52")
+        )
+        self.assertIn("№10", self.chat(20, "Привет", "SNOW_fox"))
+        self.assertIn("№10", self.chat(20, "/number", "changed"))
+        self.assertNotIn("№10", self.chat(21, "/start", "Snow_fox"))
+        self.assertIn("проверки", self.chat(21, "10"))
+        self.post(a, "/staff/number/21/approve", 409, number="10")
+        self.post(a, "/staff/number/21/reset", number="10")
+        c = self.login(21)
+        self.post(c, "/number", number="99")
+        self.post(c, "/staff/number/21/approve", 403, number="99")
+        self.post(a, "/staff/number/21/approve", number="99")
+        self.assertEqual(
+            c.get("/api").json["user"]["ticket"], {"number": 99, "status": "confirmed"}
+        )
+        self.assertNotIn("ticket", self.guest.get("/api").text)
+        self.assertNotIn("ticket", self.guest.get("/person/2").text)
+        self.assertIn("№99", self.chat(21, "/number"))
+
+    def test_wizard(self):
+        a = self.login(100)
+        self.assertIn("цифрами", self.chat(345, "/start"))
+        self.assertIn("1/3", self.chat(345, "15"))
+        self.assertIn("2/3", self.chat(345, "Лиса"))
+        self.assertIn("250", self.chat(345, "x" * 251))
+        self.assertIn("3/3", self.chat(345, "Уютная зима"))
+        self.assertIn("хотя бы", self.chat(345, "На проверку"))
+        for i in range(1, 7):
+            self.assertIn(
+                f"{i} из 6", self.chat(345, message_id=i, photo=[{"file_id": str(i)}])
+            )
+        self.assertEqual("", self.chat(345, message_id=6, photo=[{"file_id": "6"}]))
+        self.assertIn("лимит", self.chat(345, photo=[{"file_id": "7"}]))
+        self.assertIn("отключён", self.chat(345, "На проверку"))
+        with (
+            patch("app.bot_token", return_value="dummy"),
+            patch("app.fetch_image", return_value=self.art()[0].read()),
+        ):
+            self.assertIn("отправлен", self.chat(345, "На проверку"))
+        self.assertFalse(self.guest.get("/api").json["posts"])
+        p = a.get("/staff").json["posts"][0]
+        self.assertEqual(len(p["images"]), 6)
+        self.assertEqual(p["author"], "Лиса")
+        self.post(a, "/staff/post/1/approved", note=p["note"], dedication="Мята")
+        self.assertEqual(self.guest.get("/api").json["posts"][0]["target"], "Мята")
+        self.assertEqual(self.login(345).get("/api").json["user"]["name"], "Лиса")
+
+    def test_token(self):
+        a = self.login(100)
+        fields = {"token": "12345:" + "a" * 30, "site": "https://localhost"}
+        self.post(self.guest, "/staff/bot", 401, **fields)
+        with patch("app.telegram_call", return_value={"username": "other"}):
+            self.post(a, "/staff/bot", 400, **fields)
+        with patch(
+            "app.telegram_call", side_effect=[{"username": "DemoTest_bot"}, True]
+        ):
+            self.post(a, "/staff/bot", **fields)
+        self.assertTrue(a.get("/staff").json["media"])
+        self.assertNotIn(fields["token"], a.get("/staff").text)

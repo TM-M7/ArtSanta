@@ -1,8 +1,10 @@
-"""ArtSanta 2.0. One exhibition per database."""
+"""ArtSanta 2.1. One exhibition per database."""
 
+import csv
 import hashlib
 import hmac
 import io
+import json
 import os
 import re
 import secrets
@@ -12,7 +14,10 @@ from pathlib import Path
 
 from flask import Flask, Response, abort, g, request
 from PIL import Image, ImageOps
+from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import HTTPException
+
+from bot_tools import fetch_image, roster, telegram_call, username
 
 app = Flask(__name__)
 app.config.update(
@@ -55,8 +60,19 @@ with sqlite3.connect(path) as con:
         art BLOB,thumb BLOB);
     CREATE INDEX IF NOT EXISTS album ON image(pid);
     CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY,stage TEXT);
+    CREATE TABLE IF NOT EXISTS roster(digest TEXT PRIMARY KEY,number INTEGER UNIQUE);
+    CREATE TABLE IF NOT EXISTS ticket(tg INTEGER PRIMARY KEY,number INTEGER,status TEXT);
+    CREATE UNIQUE INDEX IF NOT EXISTS assigned ON ticket(number) WHERE status='confirmed';
+    CREATE TABLE IF NOT EXISTS draft(tg INTEGER PRIMARY KEY,updated INTEGER,nick TEXT,note TEXT,files TEXT DEFAULT '[]');
+    CREATE TABLE IF NOT EXISTS seen(tg INTEGER,mid INTEGER,expires INTEGER,PRIMARY KEY(tg,mid));
     INSERT OR IGNORE INTO event VALUES(1,'open');
     """)
+    for column, definition in [
+        ("year", "INTEGER NOT NULL DEFAULT 2026"),
+        ("dedication", "TEXT DEFAULT ''"),
+    ]:
+        if column not in {c[1] for c in con.execute("PRAGMA table_info(post)")}:
+            con.execute(f"ALTER TABLE post ADD COLUMN {column} {definition}")
 con.close()
 
 
@@ -229,6 +245,319 @@ def otp(cid, code):
     return hmac.digest(secret.encode(), (cid + ":" + code).encode(), "sha256").hex()
 
 
+def install_roster(names):
+    run("DELETE FROM roster")
+    db().executemany(
+        "INSERT INTO roster VALUES(?,?)",
+        [(otp("roster", h), n) for h, n in names.items()],
+    )
+
+
+@app.post("/staff/roster")
+def upload_roster():
+    me(staff=True)
+    try:
+        names = roster(request.files["csv"].read(1024**2 + 1))
+    except (ValueError, KeyError, csv.Error):
+        abort(400, "Проверь заголовки, номера и повторы в CSV (UTF-8, до 1 МиБ).")
+    write()
+    install_roster(names)
+    return {"count": len(names)}
+
+
+def claim(tg):
+    return one("SELECT number,status FROM ticket WHERE tg=?", tg)
+
+
+def match_number(tg, handle):
+    prev = claim(tg)
+    if prev and prev["status"] in ("confirmed", "blocked"):
+        return prev
+    handle = username(handle or "")
+    found = handle and one(
+        "SELECT number FROM roster WHERE digest=?", otp("roster", handle)
+    )
+    if found and not one(
+        "SELECT 1 FROM ticket WHERE number=? AND status='confirmed'", found[0]
+    ):
+        run("INSERT OR REPLACE INTO ticket VALUES(?,?,'confirmed')", tg, found[0])
+    return claim(tg)
+
+
+def manual(tg, number):
+    current = claim(tg)
+    if current and current["status"] in ("confirmed", "pending"):
+        abort(409, "Номер уже привязан или на проверке.")
+    if not re.fullmatch("[1-9][0-9]{0,3}", number):
+        abort(400, "Нужен номер от 1 до 9999.")
+    run("INSERT OR REPLACE INTO ticket VALUES(?,?,'pending')", tg, int(number))
+
+
+@app.post("/number")
+def number():
+    write()
+    manual(me()["tg"], field("number", 4, True))
+    return {}
+
+
+@app.post("/staff/number/<int:tg>/<action>")
+def review_number(tg, action):
+    write()
+    me(staff=True)
+    t = claim(tg)
+    if not t or str(t["number"]) != field("number", 4, True):
+        abort(409, "Обнови список.")
+    if action == "approve" and t["status"] == "pending":
+        try:
+            run("UPDATE ticket SET status='confirmed' WHERE tg=?", tg)
+        except sqlite3.IntegrityError:
+            abort(409, "Этот номер уже закреплён за другим участником.")
+    elif action == "reset" and t["status"] != "blocked":
+        run("UPDATE ticket SET status='blocked' WHERE tg=?", tg)
+    else:
+        abort(409, "Обнови список.")
+    return {}
+
+
+def bot_token():
+    p = path.parent / "telegram.token"
+    return p.read_text().strip() if p.exists() else ""
+
+
+@app.post("/staff/bot")
+def setup_media():
+    me(staff=True)
+    token = request.form.get("token", "").strip()
+    site = request.form.get("site", "").strip().rstrip("/")
+    if (
+        not ready()
+        or not re.fullmatch(r"[0-9]{4,15}:[\w-]{24,100}", token, re.ASCII)
+        or not re.fullmatch(r"https://[\w.-]+", site, re.ASCII)
+        or site != "https://" + request.host
+    ):
+        abort(400, "Проверь адрес сайта и токен.")
+    tmp = path.parent / ("token-" + secrets.token_hex(12))
+    try:
+        if telegram_call(token, "getMe")["username"].lower() != bot.lower():
+            abort(400, "Это токен другого бота.")
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(token)
+        if not telegram_call(
+            token,
+            "setWebhook",
+            url=site + "/telegram",
+            secret_token=secret,
+            allowed_updates=["message"],
+            max_connections=1,
+        ):
+            raise ValueError
+        tmp.replace(path.parent / "telegram.token")
+    except (ValueError, KeyError, OSError):
+        abort(400, "Не удалось подключить бота. Проверь токен и доступ к Telegram.")
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {}
+
+
+def bot_answer(tg, text, *actions):
+    out = {
+        "method": "sendMessage",
+        "chat_id": tg,
+        "text": text,
+        "protect_content": True,
+    }
+    out["reply_markup"] = (
+        {
+            "keyboard": [[{"text": s} for s in actions]],
+            "resize_keyboard": True,
+            "one_time_keyboard": True,
+        }
+        if actions
+        else {"remove_keyboard": True}
+    )
+    return out
+
+
+def label(t):
+    if t and t["status"] != "blocked":
+        return f"Твой номер участника — №{t['number']}." + (
+            " Ждёт проверки администратором." if t["status"] == "pending" else ""
+        )
+    return "Пришли свой номер из лички цифрами. Его проверит организатор."
+
+
+def questionnaire(msg, tg, text, t):
+    cancel = "Отмена"
+    done = "На проверку"
+    start = "Заполнить анкету"
+
+    def ask(s, *options):
+        return bot_answer(tg, s, *options, cancel)
+
+    def clear():
+        run("DELETE FROM draft WHERE tg=?", tg)
+
+    run("DELETE FROM draft WHERE updated<?", now() - 86400)
+    if text in (cancel, "/cancel"):
+        clear()
+        return bot_answer(tg, "Черновик удалён. Привязка номера сохранена.", start)
+    if text in ("/number", "Мой номер"):
+        return bot_answer(tg, label(t), start)
+    if not t or t["status"] == "blocked":
+        if not re.fullmatch("[1-9][0-9]{0,3}", text):
+            return bot_answer(tg, "Зимняя выставка • 2026\n" + label(t))
+        manual(tg, text)
+        t = claim(tg)
+        text = start
+    draft = one("SELECT * FROM draft WHERE tg=?", tg)
+    user = one("SELECT id,name FROM person WHERE tg=?", tg)
+    if not draft or text in (start, "/form", "/start"):
+        if not draft:
+            run(
+                "INSERT INTO draft(tg,updated,nick) VALUES(?,?,?)",
+                tg,
+                now(),
+                user["name"] if user else None,
+            )
+        elif draft["note"] is not None:
+            return ask(
+                label(t)
+                + f"\nЧерновик сохранён. Работ — {len(json.loads(draft['files']))}. Пришли арт или нажми «На проверку».",
+                done,
+            )
+        nick = draft["nick"] if draft else user and user["name"]
+        return ask(
+            label(t)
+            + "\n\nАнкета для публикации арта • 2026\n"
+            + (
+                f"Автор — @{nick}.\n2/3. Пришли описание или пожелание до 250 символов."
+                if nick
+                else "1/3. Напиши один ник автора без @, до 24 символов."
+            )
+        )
+    run("UPDATE draft SET updated=? WHERE tg=?", now(), tg)
+    if draft["nick"] is None:
+        name = text.lstrip("@")
+        if not re.fullmatch(r"[\w.-]{1,24}", name) or (
+            not user and one("SELECT 1 FROM person WHERE handle=?", name.casefold())
+        ):
+            return ask(
+                "Ник занят или не подходит. Используй до 24 букв, цифр, точку, дефис или _."
+            )
+        run("UPDATE draft SET nick=? WHERE tg=?", user["name"] if user else name, tg)
+        return ask(
+            "2/3. Пришли описание или пожелание до 250 символов.", "Без описания"
+        )
+    if draft["note"] is None:
+        if not text or len(text) > 250 or text == done:
+            return ask(
+                "Пришли текст до 250 символов или пропусти этот шаг.", "Без описания"
+            )
+        run(
+            "UPDATE draft SET note=? WHERE tg=?",
+            "" if text == "Без описания" else text,
+            tg,
+        )
+        return ask(
+            "3/3. Пришли от 1 до 6 изображений как фото или файл JPG, PNG, WebP. До 8 МиБ и 12 Мп каждое, всего до 24 МиБ. Затем нажми «На проверку». После одобрения пост станет публичным."
+        )
+    files = json.loads(draft["files"])
+    if text != done:
+        item = (msg.get("photo") or [msg.get("document", {})])[-1]
+        if not item.get("file_id") or (
+            "document" in msg
+            and item.get("mime_type") not in ("image/png", "image/jpeg", "image/webp")
+        ):
+            return ask("Пришли изображение в JPG, PNG или WebP.", done)
+        if (
+            len(files) >= 6
+            or item.get("file_size", 0) > 8 * 1024**2
+            or sum(f[1] for f in files) + item.get("file_size", 0) > 24 * 1024**2
+        ):
+            return ask(
+                "Достигнут лимит размера или количества. Отправь уже добавленные работы или начни заново.",
+                done,
+            )
+        files.append([item["file_id"], item.get("file_size", 0)])
+        run("UPDATE draft SET files=? WHERE tg=?", json.dumps(files), tg)
+        return ask(
+            f"@{draft['nick']} • {label(t)}\n{draft['note']}\nРабот в анкете — {len(files)} из 6. Пришли ещё или отправь на модерацию.",
+            done,
+        )
+    if not files:
+        return ask("Прикрепи хотя бы одну работу.")
+    token = bot_token()
+    if not token:
+        return ask(
+            "Приём фото временно отключён. Анкета сохранена на сутки. Повтори позже или загрузи арт через сайт.",
+            done,
+        )
+    if (
+        user
+        and one(
+            "SELECT count(*) FROM post WHERE uid=? AND gift=0 AND status='pending'",
+            user["id"],
+        )[0]
+        >= 3
+    ):
+        return ask("Дождись проверки прошлых заявок.", done)
+    # Avoid holding a SQLite write lock during network requests.
+    db().commit()
+    images = []
+    size = 0
+    try:
+        for file_id, _ in files:
+            raw = fetch_image(token, file_id)
+            size += len(raw)
+            if size > 24 * 1024**2:
+                raise ValueError
+            images.append(decode(FileStorage(stream=io.BytesIO(raw))))
+    except (ValueError, HTTPException):
+        return ask(
+            "Не удалось получить арт. Проверь формат и размер. Повтори попытку или начни заново.",
+            done,
+        )
+    write()
+    current = one("SELECT * FROM draft WHERE tg=?", tg)
+    if current != draft and (
+        not current or any(current[k] != draft[k] for k in ("files", "nick", "note"))
+    ):
+        return {}
+    user = one("SELECT id FROM person WHERE tg=?", tg)
+    if user:
+        uid = user["id"]
+    else:
+        try:
+            uid = run(
+                "INSERT INTO person(tg,name,handle) VALUES(?,?,?)",
+                tg,
+                draft["nick"],
+                draft["nick"].casefold(),
+            ).lastrowid
+        except sqlite3.IntegrityError:
+            run("UPDATE draft SET nick=NULL WHERE tg=?", tg)
+            return ask("Этот ник уже занят. Введи другой.")
+    pid = run(
+        "INSERT INTO post(uid,note,status,gift) VALUES(?,?,'pending',0)",
+        uid,
+        draft["note"],
+    ).lastrowid
+    for art, thumb in images:
+        run("INSERT INTO image(pid,art,thumb) VALUES(?,?,?)", pid, art, thumb)
+    try:
+        quota()
+    except HTTPException:
+        db().rollback()
+        return ask("На сайте нет места. Свяжись с организатором.", done)
+    clear()
+    return bot_answer(
+        tg,
+        f"Пост №{pid} отправлен на проверку. Работ — {len(images)}. Статус появится в кабинете на сайте.",
+        start,
+        "Мой номер",
+    )
+
+
 @app.post("/telegram")
 def telegram():
     if not ready() or not secrets.compare_digest(
@@ -241,12 +570,28 @@ def telegram():
     tg = chat.get("id")
     if chat.get("type") != "private" or not tg or msg.get("from", {}).get("id") != tg:
         return {}
-    text = msg.get("text", "")
+    text = msg.get("text", "").strip()
+    if text == "/id":
+        return bot_answer(tg, f"Твой Telegram ID — {tg}.")
+    write()
+    ticket = match_number(tg, msg["from"].get("username"))
+    if not text.startswith("/start "):
+        if re.fullmatch(r"[0-9]{6}", text):
+            return bot_answer(tg, "Код вводи только на сайте. Не отправляй его в чат.")
+        if msg.get("message_id"):
+            run("DELETE FROM seen WHERE expires<?", now())
+            if not run(
+                "INSERT OR IGNORE INTO seen VALUES(?,?,?)",
+                tg,
+                msg["message_id"],
+                now() + 86400,
+            ).rowcount:
+                return {}
+        return questionnaire(msg, tg, text, ticket)
     code = None
     reply = f"Твой Telegram ID — {tg}. Для входа запроси код на сайте АртСанта."
     if text.startswith("/start "):
         cid = text[7:]
-        write()
         if not one(
             "SELECT 1 FROM challenge WHERE id=? AND expires>? AND tg IS NULL",
             cid,
@@ -420,6 +765,7 @@ def submit():
     gift = int("gift" in request.form and not direct)
     author = nickname() if direct else None
     note = field("note", 250)
+    dedication = field("dedication", 24).lstrip("@") if not gift else ""
     files = request.files.getlist("art")
     if not 1 <= len(files) <= 6:
         abort(400, "Выбери от 1 до 6 работ.")
@@ -455,6 +801,7 @@ def submit():
         ).lastrowid
     except sqlite3.IntegrityError:
         abort(409, "Подарок уже отправлен.")
+    run("UPDATE post SET dedication=? WHERE id=?", dedication, pid)
     for art, thumb in images:
         run("INSERT INTO image(pid,art,thumb) VALUES(?,?,?)", pid, art, thumb)
     quota()
@@ -463,8 +810,8 @@ def submit():
 
 def posts(where, *args):
     result = many(
-        """SELECT a.id,a.uid,coalesce(p.name,a.author) author,a.note,a.status,a.gift,
-       CASE WHEN a.gift=1 THEN t.name END target FROM post a LEFT JOIN person p ON p.id=a.uid
+        """SELECT a.id,a.uid,coalesce(p.name,a.author) author,a.note,a.status,a.gift,a.year,
+       CASE WHEN a.gift=1 THEN t.name ELSE a.dedication END target FROM post a LEFT JOIN person p ON p.id=a.uid
        LEFT JOIN person t ON p.target=t.id WHERE """
         + where
         + " ORDER BY a.id DESC",
@@ -485,12 +832,15 @@ def api():
         "phase": stage(),
         "demo": os.getenv("DEMO", "0") == "1",
         "ready": ready(),
+        "bot": bot if ready() and bot_token() else None,
         "admin": admin(user),
         "count": one("SELECT count(*) FROM person WHERE status='approved'")[0],
         "posts": posts("a.status='approved' AND (a.gift=0 OR ?='shown')", stage()),
     }
     if user:
         profile = dict(user)
+        t = claim(user["tg"])
+        profile["ticket"] = dict(t) if t and t["status"] != "blocked" else None
         del profile["tg"]
         profile["target"] = (
             dict(one("SELECT name,wish FROM person WHERE id=?", user["target"]))
@@ -540,8 +890,14 @@ def image(i):
 def staff():
     me(staff=True)
     return {
+        "roster": one("SELECT count(*) FROM roster")[0],
+        "media": bool(bot_token()),
+        "bot": bot,
+        "tickets": many(
+            "SELECT ticket.tg,number,ticket.status,p.name FROM ticket LEFT JOIN person p ON p.tg=ticket.tg WHERE ticket.status!='blocked' ORDER BY ticket.status DESC,number"
+        ),
         "people": many(
-            "SELECT id,name,bio,avatar IS NOT NULL pic,status,wish FROM person ORDER BY id DESC"
+            "SELECT p.id,p.name,p.bio,p.avatar IS NOT NULL pic,p.status,p.wish,t.number,t.status ticket_status FROM person p LEFT JOIN ticket t ON p.tg=t.tg AND t.status!='blocked' ORDER BY p.id DESC"
         ),
         "posts": posts("a.status!='rejected'"),
         "phase": stage(),
@@ -575,6 +931,12 @@ def moderate(pid, action):
         run("DELETE FROM image WHERE pid=?", pid)
         run("UPDATE post SET status='rejected' WHERE id=?", pid)
     elif action == "approved":
+        if "dedication" in request.form:
+            run(
+                "UPDATE post SET dedication=? WHERE id=? AND gift=0",
+                field("dedication", 24).lstrip("@"),
+                pid,
+            )
         for i in request.form.getlist("remove"):
             run("DELETE FROM image WHERE pid=? AND id=?", pid, i)
         if not one("SELECT id FROM image WHERE pid=?", pid):
