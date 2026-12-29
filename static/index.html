@@ -1,71 +1,110 @@
 <!doctype html>
 <html lang="ru">
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>АртСанта — Тайный Санта для художников</title>
-  <link rel="stylesheet" href="/static/style.css" />
-  <script defer src="/static/main.js"></script>
-  <header>
-    <div class="wrap bar">
-      <a class="logo" href="/"><i data-icon="gift"></i>АртСанта</a>
-      <nav>
-        <a href="#gallery">Галерея</a
-        ><button class="rules">Как участвовать</button>
-      </nav>
-      <button id="profile"><i data-icon="user"></i><span>Войти</span></button>
-    </div>
-  </header>
-  <main class="wrap">
-    <section class="hero">
-      <div class="photos" aria-hidden="true">
-        <img src="/static/2.webp" alt="" /><img
-          src="/static/1.webp"
-          alt=""
-        /><img src="/static/0.webp" alt="" />
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Тайный Санта — зимняя выставка 2026 · АртСанта</title>
+    <link rel="stylesheet" href="/static/style.css?v=21" />
+    <script defer src="/static/main.js?v=21"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="logo" href="/"><i data-icon="snow"></i>АртСанта</a>
+        <nav>
+          <a href="#showcase">Витрина</a><a href="#about">О проекте</a
+          ><a href="#gallery">Участники</a
+          ><button class="rules">Правила</button>
+        </nav>
+        <button id="profile"><i data-icon="user"></i><span>Войти</span></button>
       </div>
-      <div class="copy">
-        <div class="season"><i data-icon="snow"></i> ЗИМНИЙ АРТ-ОБМЕН</div>
+    </header>
+    <main class="wrap">
+      <section id="panel" hidden></section>
+      <section class="hero">
+        <div class="moon"></div>
+        <div class="season">Зимняя выставка · 2026</div>
         <h1>Тайный Санта</h1>
         <p>
-          Нарисуй подарок для другого художника<br />и получи свой сюрприз в
-          ответ.
+          Художники рисуют друг для друга.<br />Здесь можно развернуть каждый
+          подарок.
         </p>
         <div class="row">
           <button id="join" class="red">
             Участвовать <i data-icon="arrow"></i></button
-          ><button class="rules mobile">Правила</button>
+          ><a href="#gallery">К участникам ↓</a>
         </div>
-      </div>
-    </section>
-    <section id="panel" hidden></section>
-    <section id="gallery">
-      <div class="bar">
-        <h2>Галерея артов <small id="count"></small></h2>
-        <button id="spin" class="red">
-          <i data-icon="dice"></i>Крутить рулетку
-        </button>
-      </div>
-      <div class="bar filters">
-        <div id="tabs">
-          <button class="active">Все работы</button
-          ><button><i data-icon="heart"></i>Избранное</button>
+      </section>
+      <section id="showcase">
+        <div class="divider">✦</div>
+        <div class="bar">
+          <h2>Подарки этой зимы</h2>
+          <span id="caption"></span>
         </div>
-        <label
-          ><i data-icon="search"></i
-          ><input
-            id="search"
-            type="search"
-            placeholder="Поиск по работам"
-            aria-label="Поиск по работам"
-        /></label>
-      </div>
-      <div id="grid"></div>
-    </section>
-    <button id="contact">По всем вопросам писать сюда</button>
-    <footer></footer>
-  </main>
-  <dialog>
-    <button id="close" aria-label="Закрыть">×</button>
-    <article></article>
-  </dialog>
+        <div id="stageArt">
+          <button id="featured">
+            <img id="cover" alt="" /><span class="description"
+              ><span id="by" class="season"></span><strong id="title"></strong
+              ><span id="for"></span
+            ></span>
+          </button>
+          <div class="pager">
+            <button id="back" aria-label="Предыдущая работа">←</button
+            ><span id="position" aria-live="polite"></span
+            ><button id="forward" aria-label="Следующая работа">→</button>
+          </div>
+        </div>
+        <div id="dots"></div>
+      </section>
+      <section id="about">
+        <div>
+          <div class="season">О проекте</div>
+          <h2>Подарок — это когда<br />тебя заметили.</h2>
+        </div>
+        <div>
+          <p>
+            В «Тайном Санте» каждый художник получает чьё-то пожелание и
+            превращает его в рисунок. Имя автора остаётся в секрете до открытия
+            подарков.
+          </p>
+          <p id="stats"></p>
+          <button class="rules">Как участвовать ↗</button>
+        </div>
+      </section>
+      <section id="gallery">
+        <div class="season">Вся выставка · 2026</div>
+        <div class="bar">
+          <h2>Участники <small id="count"></small></h2>
+          <button id="spin" class="red">
+            <i data-icon="dice"></i>Крутить рулетку
+          </button>
+        </div>
+        <div class="bar filters">
+          <div id="tabs">
+            <button class="active">Все работы</button
+            ><button><i data-icon="heart"></i>Избранное</button>
+          </div>
+          <label
+            ><i data-icon="search"></i
+            ><input
+              id="search"
+              type="search"
+              placeholder="Автор, получатель или описание"
+              aria-label="Поиск по работам"
+          /></label>
+        </div>
+        <div id="grid"></div>
+      </section>
+      <footer class="bar">
+        <button id="contact">По всем вопросам писать сюда</button
+        ><a href="https://github.com/TM-M7/ArtSanta" rel="noopener"
+          >Разработка · M_M ↗</a
+        >
+      </footer>
+    </main>
+    <dialog>
+      <button id="close" aria-label="Закрыть">×</button>
+      <article></article>
+    </dialog>
+  </body>
 </html>

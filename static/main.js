@@ -64,25 +64,113 @@ function toggle(p) {
   localStorage.setItem("hearts", JSON.stringify([...favorites]));
   render();
 }
+let selection = [],
+  current = 0,
+  signature = null;
+function showcase() {
+  const key = posts.map((p) => p.id).join(",");
+  if (key !== signature) {
+    const pool = posts.length ? [...posts] : [...demo];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    selection = pool.slice(0, 6);
+    current = 0;
+    signature = key;
+  } else if (posts.length)
+    selection = selection.map((old) => posts.find((p) => p.id === old.id));
+  $("#caption").textContent = posts.length
+    ? "Случайная подборка · 2026"
+    : "Примеры оформления · ждём первые работы";
+  slide(0);
+}
+function slide(step) {
+  const n = selection.length;
+  current = (current + step + n) % n;
+  const p = selection[current];
+  $("#cover").src = p.url;
+  $("#cover").alt = p.title;
+  $("#cover").classList.toggle("real", !!p.images);
+  $("#by").textContent =
+    (p.images ? "Иллюстрация" : "Пример") + " · @" + p.author;
+  $("#title").textContent = p.title;
+  $("#for").textContent = p.target
+    ? "Подарок для @" + p.target
+    : p.images
+      ? "Открыть работу ↗"
+      : p.note;
+  $("#position").textContent = [current + 1, n]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(" / ");
+  $("#featured").onclick = () => detail(p);
+  $("#back").disabled = $("#forward").disabled = n === 1;
+  $("#dots").replaceChildren(
+    ...selection.map((_, i) => {
+      const btn = document.createElement("button");
+      btn.ariaLabel = "Работа " + (i + 1);
+      btn.className = i === current ? "here" : "";
+      btn.onclick = () => slide(i - current);
+      return btn;
+    }),
+  );
+}
+$("#back").onclick = () => slide(-1);
+$("#forward").onclick = () => slide(1);
+let touchX;
+$("#stageArt").ontouchstart = (ev) => (touchX = ev.touches[0].clientX);
+$("#stageArt").ontouchend = (ev) => {
+  const dx = ev.changedTouches[0].clientX - touchX;
+  if (Math.abs(dx) > 55) slide(dx > 0 ? -1 : 1);
+};
+const artistKey = (p) =>
+  p.uid ? "id" + p.uid : "author:" + p.author.toLowerCase();
+async function artist(p) {
+  const person = p.uid ? await api("/person/" + p.uid) : {};
+  const works = (p.images ? posts : demo).filter(
+    (w) => artistKey(w) === artistKey(p),
+  );
+  show(
+    `${person.pic ? avatar(p.uid) : ""}<h2>@${e(p.author)}</h2><p>${e(person.bio || "")}</p><b>Работы автора · 2026</b><div class="album">${works.map((w) => `<button><img src="${w.thumb || w.url}" alt="Открыть работу"></button>`).join("")}</div>`,
+  );
+  document
+    .querySelectorAll("article .album button")
+    .forEach((el, i) => (el.onclick = () => detail(works[i])));
+}
 function render() {
-  const q = $("#search").value.toLowerCase().trim();
+  const q = $("#search").value.trim().replace(/^@/, "").toLowerCase();
+  const groups = new Map();
   filtered = posts.filter(
     (p) =>
       (!favoritesOnly || favorites.has(p.id)) &&
       [p.title, p.author, p.target, p.note].join(" ").toLowerCase().includes(q),
   );
-  $("#count").textContent = filtered.length;
+  filtered.forEach((p) => {
+    const k = artistKey(p);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(p);
+  });
+  $("#count").textContent = groups.size;
   $("#spin").disabled = !filtered.length;
   $("#grid").innerHTML = filtered.length
     ? ""
-    : `<p class="empty">${!posts.length ? "Здесь появятся подарки после раскрытия." : q ? "Ничего не найдено. Попробуй другой запрос." : "Нажми на сердечко, чтобы сохранить арт."}</p>`;
-  filtered.forEach((p, i) => {
-    const el = document.createElement("div");
-    el.className = "card";
-    el.innerHTML = `<button class="open"><img loading="${i < 4 ? "eager" : "lazy"}" src="${p.thumb || p.url}" alt=""><b>${escapeText(p.title)}</b><span>@${escapeText(p.author)}</span></button>${fav(p, true)}`;
-    el.firstChild.onclick = () => detail(p);
-    el.lastChild.onclick = () => toggle(p);
-    $("#grid").append(el);
+    : `<p class="empty">${!posts.length ? "Здесь появятся первые опубликованные работы 2026 года." : q ? "Ничего не найдено. Попробуй другой запрос." : "Нажми на сердечко, чтобы сохранить арт."}</p>`;
+  groups.forEach((works) => {
+    const first = works[0];
+    const section = document.createElement("section");
+    section.className = "group";
+    section.innerHTML = `<button class="author"><small>${e(first.author[0].toUpperCase())}</small>@${e(first.author)}<span>Об авторе ↗</span></button><div class="tiles"></div>`;
+    section.firstChild.onclick = () =>
+      artist(first).catch((err) => message(err.message));
+    works.forEach((p) => {
+      const el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML = `<button class="open"><img loading="lazy" src="${p.thumb || p.url}" alt=""><b>${e(p.title)}</b><span>${p.target ? "Для @" + e(p.target) : "@" + e(p.author)}${p.images?.length > 1 ? " · " + p.images.length + " арта" : ""}</span></button>${fav(p, true)}`;
+      el.firstChild.onclick = () => detail(p);
+      el.lastChild.onclick = () => toggle(p);
+      section.lastChild.append(el);
+    });
+    $("#grid").append(section);
   });
 }
 const e = escapeText;
@@ -124,29 +212,39 @@ async function api(url, data) {
 }
 async function refresh() {
   state = await api("/api");
-  posts = state.posts.map((p) => ({
-    ...p,
-    url: "/image/" + p.images[0],
-    thumb: "/image/" + p.images[0] + "?small",
-    title: p.target
-      ? "Для @" + p.target
-      : p.note.split("\n")[0] || "Арт от @" + p.author,
-  }));
-  if (state.demo) posts.push(...demo);
+  posts = state.posts
+    .filter((p) => p.year === 2026)
+    .map((p) => ({
+      ...p,
+      url: "/image/" + p.images[0],
+      thumb: "/image/" + p.images[0] + "?small",
+      title:
+        p.note.split("\n")[0].slice(0, 70) ||
+        (p.target ? "Для @" + p.target : "Арт от @" + p.author),
+    }));
+  if (state.demo && !posts.length) posts.push(...demo);
+  showcase();
   $("#profile span").textContent = state.user?.name || "Войти";
   $("#join").firstChild.textContent = state.user
     ? "Мой кабинет "
     : state.phase === "open"
       ? "Участвовать "
       : "Предложить арт ";
-  $("footer").textContent =
+  $("#stats").textContent =
     stages[state.phase] +
-    " · Участников — " +
-    state.count +
+    " · Авторов на выставке — " +
+    new Set(state.posts.filter((p) => p.year === 2026).map(artistKey)).size +
+    " · Работ — " +
+    state.posts
+      .filter((p) => p.year === 2026)
+      .reduce((n, p) => n + p.images.length, 0) +
     (state.demo ? " · Включены демо-работы" : "");
   render();
   if (!posts.length)
     $("#grid").textContent = "Здесь появятся первые одобренные работы.";
+  if (state.bot)
+    $("#stats").innerHTML +=
+      `<br><a href="https://t.me/${state.bot}" rel="noopener" target="_blank">Отправить арт через Telegram ↗</a>`;
   if (location.pathname === "/admin" && state.admin) await panel();
 }
 function detail(p, random = false, index = 0) {
@@ -163,18 +261,7 @@ function detail(p, random = false, index = 0) {
     detail(p, random, index);
   });
   on("#again", () => (filtered.length ? spin() : modal.close()));
-  on("#artist", async () => {
-    const person = p.uid ? await api("/person/" + p.uid) : {};
-    show(
-      `${person.pic ? avatar(p.uid) : ""}<h2>@${e(p.author)}</h2><p>${e(person.bio || "")}</p><button id="all">Все работы автора</button>`,
-    );
-    on("#all", () => {
-      modal.close();
-      $("#tabs button").click();
-      $("#search").value = p.author;
-      render();
-    });
-  });
+  on("#artist", () => artist(p));
 }
 function spin() {
   const pick = () => filtered[Math.floor(Math.random() * filtered.length)];
@@ -218,6 +305,7 @@ document.querySelectorAll(".rules").forEach(
       show(`<h2>Как участвовать</h2>
 <b>${stages[state.phase]}</b><p>Войди через Telegram и выбери ник. Для обмена отправь пожелание и дождись одобрения. После жеребьёвки в кабинете появится получатель.</p>
 <p>Загрузи подарок через «Отправить подарок». Его увидят все после раскрытия.</p>
+<p>Уже есть номер из лички? Напиши боту в Telegram. Он подставит номер по твоему @username или попросит ввести его вручную. Анкета в боте отправляет обычный пост на модерацию. Для тайного подарка используй кабинет.</p>
 <p>Хочешь просто показать работу? Выбери «Предложить пост». Такие работы публикуются сразу после проверки. Участие в обмене для этого не нужно.</p>
 <p class="muted">Рулетка открывает случайный пост из текущей подборки. Избранное хранится в браузере.</p>`)),
 );
@@ -285,6 +373,7 @@ function upload(mode) {
     `
  ${direct ? nick.replace("Твой ник", "Ник автора") : "<b>@" + e(state.user.name) + "</b>"}
  <input type="hidden" name="${mode}" value="1">
+ ${mode === "gift" ? "" : '<input name="dedication" maxlength="24" placeholder="Кому посвящено (необязательно)">'}
  <textarea name="note" maxlength="250" placeholder="Описание, пожелания · до 250 символов"></textarea>
  <input required type="file" name="art" multiple accept="image/jpeg,image/png,image/webp">
  <p class="muted">До 6 изображений, 8 МиБ и 12 Мп каждое. Всего до 24 МиБ. Загружай работы с разрешения автора.</p>
@@ -299,18 +388,30 @@ function account() {
   if (!u) return login();
   const target = u.target;
   show(`${u.pic ? avatar(u.id) : ""}<h2>@${e(u.name)}</h2><p>${e(u.bio)}</p>
+ ${u.ticket ? `<b>Номер участника — №${u.ticket.number}${u.ticket.status === "pending" ? " · на проверке" : ""}</b>` : '<button id="number">Указать номер из лички</button>'}
  <button id="edit">Изменить профиль</button>
  ${state.admin ? '<a class="blue" href="/admin">Управление выставкой</a>' : ""}
  <h3>Обмен · ${stages[state.phase]}</h3>
  ${target ? `<p>Ты рисуешь для @${e(target.name)}\n${e(target.wish)}</p>` : "Участие — " + statusText[u.status]}
  ${state.phase === "open" && ["none", "rejected"].includes(u.status) ? '<button class="red" id="apply">Подать заявку на участие</button>' : ""}
  ${state.phase === "drawn" && target && !state.mine.some((p) => p.gift && p.status !== "rejected") ? '<button class="red" id="gift">Отправить подарок</button>' : ""}
- ${state.posts.some((p) => p.target === u.name) ? '<button id="received">Открыть мой подарок</button>' : ""}
+ ${state.posts.some((p) => p.gift && p.target === u.name) ? '<button id="received">Открыть мой подарок</button>' : ""}
  <h3>Публикации</h3><button class="blue" id="submit">Предложить пост</button>
  ${state.mine.map((p) => `<p>${p.gift ? "Подарок" : "Пост"} №${p.id} · ${statusText[p.status]}<br>${e(p.note)}</p>${album(p)}`).join("")}
  <button id="exit">Выйти</button>`);
+  on("#number", () =>
+    form(
+      "Номер участника",
+      '<input name="number" inputmode="numeric" pattern="[1-9][0-9]{0,3}" required placeholder="Номер из лички">',
+      "/number",
+      "На проверку",
+      account,
+    ),
+  );
   on("#edit", () => edit(u));
-  on("#received", () => detail(posts.find((p) => p.target === u.name)));
+  on("#received", () =>
+    detail(posts.find((p) => p.gift && p.target === u.name)),
+  );
   on("#apply", () =>
     form(
       "Заявка на участие",
@@ -376,6 +477,66 @@ async function panel() {
      )
      .join("") || "Здесь пока пусто"
  }</div>`;
+  const personNumber = (x) =>
+    people.find((u) => u.id === (x.uid || (!x.images && x.id)));
+  $("#panel").insertAdjacentHTML(
+    "afterbegin",
+    `<div class="tools"><button id="roster">Таблица · ${data.roster} ников</button><button id="botSetup">Telegram · ${data.media ? "подключён" : "подключить фото"}</button><button id="tickets">Номера · на проверке ${data.tickets.filter((t) => t.status === "pending").length}</button></div>`,
+  );
+  on("#botSetup", () => {
+    form(
+      "Бот выставки",
+      `<p>Для приёма фото и анкеты подключи @${e(data.bot)}. Если прежний токен попал в чат, отзови его через /revoke в @BotFather. Новый токен хранится на сервере в закрытом каталоге данных.</p><input type="password" required autocomplete="off" name="token" placeholder="Новый токен бота"><input name="site" readonly>`,
+      "/staff/bot",
+      "Подключить",
+      () => message("Бот подключён. Отправь ему /start в личном чате."),
+    );
+    $("article [name=site]").value = location.origin;
+  });
+  on("#roster", () =>
+    form(
+      "Обновить список",
+      `<p>Загрузи CSV из Google Таблиц с заголовками «Никнейм участника», «Ссылка на него», «Номер участника». Список для будущих совпадений заменится. Выданные номера сохранятся.</p><input type="file" required name="csv" accept=".csv">`,
+      "/staff/roster",
+      "Обновить",
+      (r) => message("Загружено ников — " + r.count),
+    ),
+  );
+  on("#tickets", () => {
+    show(
+      "<h2>Номера участников</h2><p>Перед одобрением сверь Telegram ID с организатором.</p>" +
+        (data.tickets
+          .map(
+            (t, i) =>
+              `<div class="item"><b>№${t.number} · ${e(t.name || "Без профиля")}</b> Telegram ID ${t.tg} ${t.status === "pending" ? `<button id="approve${i}">Подтвердить</button>` : "Подтверждён"}<button id="reset${i}">${t.status === "pending" ? "Отклонить" : "Отвязать"}</button></div>`,
+          )
+          .join("") || "Здесь пока пусто"),
+    );
+    data.tickets.forEach((t, i) =>
+      ["approve", "reset"].forEach((action) =>
+        on("#" + action + i, () =>
+          form(
+            (action === "approve" ? "Подтвердить" : "Отвязать") +
+              " №" +
+              t.number +
+              "?",
+            `Telegram ID ${t.tg}<input type="hidden" name="number" value="${t.number}">`,
+            "/staff/number/" + t.tg + "/" + action,
+            "Подтвердить",
+            () => modal.close(),
+          ),
+        ),
+      ),
+    );
+  });
+  list.forEach((x, i) => {
+    const u = personNumber(x);
+    if (u?.number)
+      $("#review" + i).insertAdjacentHTML(
+        "beforebegin",
+        `<b>Участник №${u.number}${u.ticket_status === "pending" ? " · номер на проверке" : ""}</b>`,
+      );
+  });
   for (const k in tabs)
     on("#t" + k, () => {
       tab = k;
@@ -414,13 +575,15 @@ async function panel() {
       form(
         "@" + e(x.name || x.author),
         x.images
-          ? `<textarea maxlength="250" name="note">${e(x.note)}</textarea>
+          ? `${x.gift ? "" : '<input name="dedication" maxlength="24" placeholder="Кому посвящено">'}<textarea maxlength="250" name="note">${e(x.note)}</textarea>
  ${x.images.map((j) => `<a href="/image/${j}" target="_blank" rel="noopener"><img src="/image/${j}?small" alt="Посмотреть"></a><label><input type="checkbox" name="remove" value="${j}">Удалить этот арт</label>`).join("")}`
           : "<p>" + e(x.wish) + "</p>",
         route + "approved",
         tab === "works" ? "Сохранить" : "Одобрить",
         () => modal.close(),
       );
+      if ($("article [name=dedication]"))
+        $("article [name=dedication]").value = x.target || "";
       $("article").insertAdjacentHTML(
         "beforeend",
         '<button id="reject">Отклонить и убрать</button>',
