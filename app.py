@@ -74,6 +74,8 @@ with sqlite3.connect(path) as con:
     ]:
         if column not in {c[1] for c in con.execute("PRAGMA table_info(post)")}:
             con.execute(f"ALTER TABLE post ADD COLUMN {column} {definition}")
+    if "recipient" not in {c[1] for c in con.execute("PRAGMA table_info(draft)")}:
+        con.execute("ALTER TABLE draft ADD COLUMN recipient TEXT")
 con.close()
 
 
@@ -158,6 +160,10 @@ def limit(key, max_n, seconds):
 
 @app.before_request
 def guard():
+    if request.endpoint == "static" and re.fullmatch(
+        r"[0-8]\.webp", request.view_args["filename"]
+    ):
+        abort(404)
     if (
         request.method == "POST"
         and request.endpoint != "telegram"
@@ -415,42 +421,49 @@ def questionnaire(msg, tg, text, t):
         text = start
     draft = one("SELECT * FROM draft WHERE tg=?", tg)
     user = one("SELECT id,name FROM person WHERE tg=?", tg)
-    if not draft or text in (start, "/form", "/start"):
-        if not draft:
-            run(
-                "INSERT INTO draft(tg,updated,nick) VALUES(?,?,?)",
-                tg,
-                now(),
-                user["name"] if user else None,
-            )
-        elif draft["note"] is not None:
-            return ask(
-                label(t)
-                + f"\nЧерновик сохранён. Работ — {len(json.loads(draft['files']))}. Пришли арт или нажми «На проверку».",
-                done,
-            )
-        nick = draft["nick"] if draft else user and user["name"]
+    nickname_prompt = "Ваш ник? Напишите его без @, до 24 символов."
+    question = "1/3. Кому вы сделали подарок? Напишите ник получателя (до 32 символов)."
+    if not draft:
+        nick = user["name"] if user else None
+        run("INSERT INTO draft(tg,updated,nick) VALUES(?,?,?)", tg, now(), nick)
         return ask(
             label(t)
-            + "\n\nАнкета для публикации арта • 2026\n"
-            + (
-                f"Автор — @{nick}.\n2/3. Пришли описание или пожелание до 250 символов."
-                if nick
-                else "1/3. Напиши один ник автора без @, до 24 символов."
-            )
+            + "\n\n"
+            + (f"Ваш ник — @{nick}.\n" + question if nick else nickname_prompt)
         )
+    if not draft["nick"]:
+        nick = text.lstrip("@")
+        if not re.fullmatch(r"[\w.-]{1,24}", nick) or text == done:
+            return ask(nickname_prompt)
+        if one("SELECT 1 FROM person WHERE handle=?", nick.casefold()):
+            return ask("Ник занят. Выберите другой.")
+        run("UPDATE draft SET nick=?,updated=? WHERE tg=?", nick, now(), tg)
+        return ask(question)
     run("UPDATE draft SET updated=? WHERE tg=?", now(), tg)
-    if draft["nick"] is None:
-        name = text.lstrip("@")
-        if not re.fullmatch(r"[\w.-]{1,24}", name) or (
-            not user and one("SELECT 1 FROM person WHERE handle=?", name.casefold())
+    if not draft["recipient"]:
+        if text in (start, "/form", "/start", done) or not re.fullmatch(
+            r"@?[\w.-]{1,32}", text
         ):
+            return ask(label(t) + "\n" + question)
+        nick = draft["nick"] or (user["name"] if user else None)
+        run(
+            "UPDATE draft SET recipient=?,nick=? WHERE tg=?", text.lstrip("@"), nick, tg
+        )
+        if draft["note"] is not None:
             return ask(
-                "Ник занят или не подходит. Используй до 24 букв, цифр, точку, дефис или _."
+                "Черновик сохранён. Пришлите арт или отправьте на проверку.", done
             )
-        run("UPDATE draft SET nick=? WHERE tg=?", user["name"] if user else name, tg)
         return ask(
-            "2/3. Пришли описание или пожелание до 250 символов.", "Без описания"
+            "2/3. Пришлите описание или пожелание до 250 символов.", "Без описания"
+        )
+    if text in (start, "/form", "/start"):
+        if draft["note"] is None:
+            return ask(
+                "2/3. Пришлите описание или пожелание до 250 символов.", "Без описания"
+            )
+        return ask(
+            f"Подарок для @{draft['recipient']}. Работ — {len(json.loads(draft['files']))}. Пришлите арт или отправьте на проверку.",
+            done,
         )
     if draft["note"] is None:
         if not text or len(text) > 250 or text == done:
@@ -485,7 +498,7 @@ def questionnaire(msg, tg, text, t):
         files.append([item["file_id"], item.get("file_size", 0)])
         run("UPDATE draft SET files=? WHERE tg=?", json.dumps(files), tg)
         return ask(
-            f"@{draft['nick']} • {label(t)}\n{draft['note']}\nРабот в анкете — {len(files)} из 6. Пришли ещё или отправь на модерацию.",
+            f"Для @{draft['recipient']} • {label(t)}\n{draft['note']}\nРабот в анкете — {len(files)} из 6. Пришли ещё или отправь на модерацию.",
             done,
         )
     if not files:
@@ -524,7 +537,8 @@ def questionnaire(msg, tg, text, t):
     write()
     current = one("SELECT * FROM draft WHERE tg=?", tg)
     if current != draft and (
-        not current or any(current[k] != draft[k] for k in ("files", "nick", "note"))
+        not current
+        or any(current[k] != draft[k] for k in ("files", "nick", "note", "recipient"))
     ):
         return {}
     user = one("SELECT id FROM person WHERE tg=?", tg)
@@ -539,11 +553,12 @@ def questionnaire(msg, tg, text, t):
                 draft["nick"].casefold(),
             ).lastrowid
         except sqlite3.IntegrityError:
-            run("UPDATE draft SET nick=NULL WHERE tg=?", tg)
-            return ask("Этот ник уже занят. Введи другой.")
+            run("UPDATE draft SET nick=NULL,recipient=NULL WHERE tg=?", tg)
+            return ask("Ник уже занят. Введите другой ник.")
     pid = run(
-        "INSERT INTO post(uid,note,status,gift) VALUES(?,?,'pending',0)",
+        "INSERT INTO post(uid,dedication,note,status,gift) VALUES(?,?,?,'pending',0)",
         uid,
+        draft["recipient"],
         draft["note"],
     ).lastrowid
     for art, thumb in images:
@@ -767,9 +782,11 @@ def submit():
     if direct and not admin(user):
         abort(403)
     gift = int("gift" in request.form and not direct)
-    author = nickname() if direct else None
+    author = (
+        (nickname() if request.form.get("name") else user["name"]) if direct else None
+    )
     note = field("note", 250)
-    dedication = field("dedication", 24).lstrip("@") if not gift else ""
+    dedication = field("dedication", 33).lstrip("@") if not gift else ""
     files = request.files.getlist("art")
     if not 1 <= len(files) <= 6:
         abort(400, "Выбери от 1 до 6 работ.")
@@ -943,7 +960,7 @@ def moderate(pid, action):
         if "dedication" in request.form:
             run(
                 "UPDATE post SET dedication=? WHERE id=? AND gift=0",
-                field("dedication", 24).lstrip("@"),
+                field("dedication", 33).lstrip("@"),
                 pid,
             )
         for i in request.form.getlist("remove"):

@@ -196,7 +196,8 @@ class Exchange(unittest.TestCase):
     def test_wizard(self):
         a = self.login(100)
         self.assertIn("цифрами", self.chat(345, "/start"))
-        self.assertIn("1/3", self.chat(345, "15"))
+        self.assertIn("Ваш ник", self.chat(345, "15"))
+        self.assertIn("Кому вы сделали подарок?", self.chat(345, "Художник"))
         self.assertIn("2/3", self.chat(345, "Лиса"))
         self.assertIn("250", self.chat(345, "x" * 251))
         self.assertIn("3/3", self.chat(345, "Уютная зима"))
@@ -216,10 +217,11 @@ class Exchange(unittest.TestCase):
         self.assertFalse(self.guest.get("/api").json["posts"])
         p = a.get("/staff").json["posts"][0]
         self.assertEqual(len(p["images"]), 6)
-        self.assertEqual(p["author"], "Лиса")
+        self.assertEqual(p["target"], "Лиса")
+        self.assertEqual(p["author"], "Художник")
         self.post(a, "/staff/post/1/approved", note=p["note"], dedication="Мята")
         self.assertEqual(self.guest.get("/api").json["posts"][0]["target"], "Мята")
-        self.assertEqual(self.login(345).get("/api").json["user"]["name"], "Лиса")
+        self.assertEqual(self.login(345).get("/api").json["user"]["name"], p["author"])
 
     def test_token(self):
         a = self.login(100)
