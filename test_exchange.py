@@ -29,7 +29,12 @@ class Exchange(unittest.TestCase):
             copy.execute("INSERT INTO event VALUES (1,'open')")
         self.key = os.urandom(24).hex()
         config = patch.multiple(
-            app, path=target, bot="DemoTest_bot", admins=["100"], secret=self.key
+            app,
+            OPEN_AT=0,
+            path=target,
+            bot="DemoTest_bot",
+            admins=["100"],
+            secret=self.key,
         )
         config.start()
         self.addCleanup(config.stop)
@@ -228,3 +233,23 @@ class Exchange(unittest.TestCase):
             self.post(a, "/staff/bot", **fields)
         self.assertTrue(a.get("/staff").json["media"])
         self.assertNotIn(fields["token"], a.get("/staff").text)
+
+    def test_midnight(self):
+        import app
+
+        a = self.login(100)
+        c = self.login(20)
+        self.post(c, "/submit", art=self.art())
+        self.post(a, "/staff/post/1/approved", note="hidden")
+        self.post(a, "/submit", direct="1", name="A", art=self.art())
+        with patch.object(app, "OPEN_AT", app.now() + 60) as opening:
+            with patch.object(app, "now", return_value=opening - 1):
+                self.assertEqual(self.guest.get("/api").json["posts"], [])
+                self.assertEqual(self.guest.get("/image/1?small").status_code, 404)
+                self.assertEqual(self.guest.get("/image/1").status_code, 404)
+                self.assertEqual(c.get("/image/2").status_code, 404)
+                self.assertEqual(c.get("/image/1").status_code, 200)
+                self.assertEqual(a.get("/image/1").status_code, 200)
+            with patch.object(app, "now", return_value=opening):
+                self.assertEqual(len(self.guest.get("/api").json["posts"]), 2)
+                self.assertEqual(self.guest.get("/image/1").status_code, 200)

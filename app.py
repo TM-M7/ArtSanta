@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, Response, abort, g, request
@@ -98,6 +99,9 @@ def many(sql, *args):
 
 def write():
     run("BEGIN IMMEDIATE")
+
+
+OPEN_AT = int(datetime.fromisoformat("2027-01-01T00:00:00+03:00").timestamp())
 
 
 def now():
@@ -459,7 +463,7 @@ def questionnaire(msg, tg, text, t):
             tg,
         )
         return ask(
-            "3/3. Пришли от 1 до 6 изображений как фото или файл JPG, PNG, WebP. До 8 МиБ и 12 Мп каждое, всего до 24 МиБ. Затем нажми «На проверку». После одобрения пост станет публичным."
+            "3/3. Пришли от 1 до 6 изображений как фото или файл JPG, PNG, WebP. До 8 МиБ и 12 Мп каждое, всего до 24 МиБ. Затем нажми «На проверку». Публикация после одобрения, не раньше 00:00 МСК 1 января 2027."
         )
     files = json.loads(draft["files"])
     if text != done:
@@ -828,14 +832,18 @@ def posts(where, *args):
 def api():
     run("BEGIN")
     user = me(False)
+    remaining = max(0, OPEN_AT - now())
     result = {
+        "opensIn": remaining,
         "phase": stage(),
         "demo": os.getenv("DEMO", "0") == "1",
         "ready": ready(),
         "bot": bot if ready() and bot_token() else None,
         "admin": admin(user),
         "count": one("SELECT count(*) FROM person WHERE status='approved'")[0],
-        "posts": posts("a.status='approved' AND (a.gift=0 OR ?='shown')", stage()),
+        "posts": []
+        if remaining
+        else posts("a.status='approved' AND (a.gift=0 OR ?='shown')", stage()),
     }
     if user:
         profile = dict(user)
@@ -877,10 +885,11 @@ def image(i):
     user = me(False)
     row = one(
         f"""SELECT {col} FROM image JOIN post ON post.id=image.pid
-        WHERE image.id=? AND (uid=? OR ? OR (status='approved' AND (gift=0 OR ?='shown')))""",
+        WHERE image.id=? AND (uid=? OR ? OR (? AND status='approved' AND (gift=0 OR ?='shown')))""",
         i,
         user["id"] if user else -1,
         admin(user),
+        now() >= OPEN_AT,
         stage(),
     )
     return webp(row and row[0])
@@ -894,7 +903,7 @@ def staff():
         "media": bool(bot_token()),
         "bot": bot,
         "tickets": many(
-            "SELECT ticket.tg,number,ticket.status,p.name FROM ticket LEFT JOIN person p ON p.tg=ticket.tg WHERE ticket.status!='blocked' ORDER BY ticket.status DESC,number"
+            "SELECT p.id uid,ticket.tg,number,ticket.status,p.name FROM ticket LEFT JOIN person p ON p.tg=ticket.tg WHERE ticket.status!='blocked' ORDER BY ticket.status DESC,number"
         ),
         "people": many(
             "SELECT p.id,p.name,p.bio,p.avatar IS NOT NULL pic,p.status,p.wish,t.number,t.status ticket_status FROM person p LEFT JOIN ticket t ON p.tg=t.tg AND t.status!='blocked' ORDER BY p.id DESC"
