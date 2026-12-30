@@ -14,23 +14,6 @@ const icon = (key) =>
 document
   .querySelectorAll("i")
   .forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
-const demo = [
-  ["Лунный фамильяр", "mori", "Кот, который зажигает звёзды."],
-  ["Зимнее солнце", "Lissa", "Первый снег и тёплый шарф."],
-  ["За полярным кругом", "nord", "Небо, ради которого стоит ехать на север."],
-  ["Лисий секрет", "Akira", "Одно желание на падающую звезду."],
-  ["Снежная эльфийка", "Sora", "Хранительница зимнего неба."],
-  ["Тихая улица", "Yuki", "Ночь, фонари и хруст снега."],
-  ["Дом у гор", "miro", "Там всегда горит свет."],
-  ["Выше облаков", "Aster", "Белый дракон встречает рассвет."],
-  ["Маленькая сова", "Kiri", "Для самых уютных зимних вечеров."],
-].map(([title, author, note], i) => ({
-  title,
-  author,
-  note,
-  id: "demo" + i,
-  url: "/static/" + [3, 5, 4, 0, 1, 7, 2, 6, 8][i] + ".webp",
-}));
 const escapeText = (text) =>
   String(text).replace(
     /[&<>]/g,
@@ -70,9 +53,15 @@ let selection = [],
 const opening="Открытие выставки · 1 января 2027 в 00:00 МСК";
 let openingTimer;
 function showcase() {
+  $("#openingDate").hidden=!state.opensIn;
+  $("#register").hidden=state.phase!=="open";
+  $("#register").onclick=()=>$("#join").click();
+  $("#showcase").hidden=!posts.length;
+  $('a[href="#showcase"]').hidden=!posts.length;
+  if(!posts.length){selection=[];signature=null;return;}
   const key = posts.map((p) => p.id).join(",");
   if (key !== signature) {
-    const pool = posts.length ? [...posts] : [...demo];
+    const pool = [...posts];
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -129,7 +118,7 @@ const artistKey = (p) =>
   p.uid ? "id" + p.uid : "author:" + p.author.toLowerCase();
 async function artist(p) {
   const person = p.uid ? await api("/person/" + p.uid) : {};
-  const works = (p.images ? posts : demo).filter(
+  const works = posts.filter(
     (w) => artistKey(w) === artistKey(p),
   );
   show(
@@ -226,7 +215,7 @@ async function refresh() {
         p.note.split("\n")[0].slice(0, 70) ||
         (p.target ? "Для @" + p.target : "Арт от @" + p.author),
     }));
-  if (state.demo && !posts.length) posts.push(...demo);
+
   showcase();
   $("#profile span").textContent = state.user?.name || "Войти";
   $("#join").firstChild.textContent = state.user
@@ -242,7 +231,7 @@ async function refresh() {
     state.posts
       .filter((p) => p.year === 2026)
       .reduce((n, p) => n + p.images.length, 0) +
-    (state.demo ? " · Включены демо-работы" : "");
+    "";
   render();
   if (!posts.length)
     $("#grid").textContent = state.opensIn ? opening : "Здесь появятся первые одобренные работы.";
@@ -336,7 +325,7 @@ function form(title, fields, url, label, done = () => message("Готово!")) 
   };
 }
 const nick =
-  '<input name="name" required maxlength="24" placeholder="Твой ник" autocomplete="nickname">';
+  '<input name="name" required maxlength="24" placeholder="Ваш ник" autocomplete="nickname">';
 async function login() {
   const { link } = await api("/auth/start", new FormData());
   form(
@@ -375,9 +364,9 @@ function upload(mode) {
   form(
     direct ? "Создать пост" : mode === "gift" ? "Подарок" : "Предложить пост",
     `
- ${direct ? nick.replace("Твой ник", "Ник автора") : "<b>@" + e(state.user.name) + "</b>"}
+ ${direct ? ' <details><summary>Опубликовать от имени другого художника</summary><input name="name" maxlength="24" placeholder="Подпись художника"></details>' : "<b>Ваш ник — @" + e(state.user.name) + "</b>"}
  <input type="hidden" name="${mode}" value="1">
- ${mode === "gift" ? "" : '<input name="dedication" maxlength="24" placeholder="Кому посвящено (необязательно)">'}
+ ${mode === "gift" ? "" : '<b>Кому вы сделали подарок?</b><input required name="dedication" maxlength="33" placeholder="Ник получателя">'}
  <textarea name="note" maxlength="250" placeholder="Описание, пожелания · до 250 символов"></textarea>
  <input required type="file" name="art" multiple accept="image/jpeg,image/png,image/webp">
  <p class="muted">До 6 изображений, 8 МиБ и 12 Мп каждое. Всего до 24 МиБ. Загружай работы с разрешения автора.</p>
@@ -583,7 +572,7 @@ async function panel() {
       form(
         "@" + e(x.name || x.author),
         x.images
-          ? `${x.gift ? "" : '<input name="dedication" maxlength="24" placeholder="Кому посвящено">'}<textarea maxlength="250" name="note">${e(x.note)}</textarea>
+          ? `${x.gift ? "" : '<input name="dedication" maxlength="33" placeholder="Кому вы сделали подарок?">'}<textarea maxlength="250" name="note">${e(x.note)}</textarea>
  ${x.images.map((j) => `<a href="/image/${j}" target="_blank" rel="noopener"><img src="/image/${j}?small" alt="Посмотреть"></a><label><input type="checkbox" name="remove" value="${j}">Удалить этот арт</label>`).join("")}`
           : "<p>" + e(x.wish) + "</p>",
         route + "approved",

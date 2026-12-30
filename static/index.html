@@ -4,15 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Тайный Санта — зимняя выставка 2026 · АртСанта</title>
-    <link rel="stylesheet" href="/static/style.css?v=21" />
-    <script defer src="/static/main.js?v=22"></script>
+    <link rel="stylesheet" href="/static/style.css?v=23" />
+    <script defer src="/static/main.js?v=23"></script>
   </head>
   <body>
     <header>
       <div class="wrap bar">
         <a class="logo" href="/"><i data-icon="snow"></i>АртСанта</a>
         <nav>
-          <a href="#showcase">Витрина</a><a href="#about">О проекте</a
+          <a hidden href="#showcase">Витрина</a><a href="#about">О проекте</a
           ><a href="#gallery">Участники</a
           ><button class="rules">Правила</button>
         </nav>
@@ -35,7 +35,13 @@
           ><a href="#gallery">К участникам ↓</a>
         </div>
       </section>
-      <section id="showcase">
+      <section id="openingDate" hidden>
+<span class="season">✦ Тайный Санта · 2026 ✦</span>
+<h2>Здесь могла быть ваша реклама</h2>
+<button class="red" id="register">Регистрация на конкурс →</button>
+<p>Выставка откроется 1 января 2027 в 00:00 МСК</p>
+</section>
+      <section id="showcase" hidden>
         <div class="divider">✦</div>
         <div class="bar">
           <h2>Подарки этой зимы</h2>
