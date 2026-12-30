@@ -67,6 +67,8 @@ function toggle(p) {
 let selection = [],
   current = 0,
   signature = null;
+const opening="Открытие выставки · 1 января 2027 в 00:00 МСК";
+let openingTimer;
 function showcase() {
   const key = posts.map((p) => p.id).join(",");
   if (key !== signature) {
@@ -82,7 +84,7 @@ function showcase() {
     selection = selection.map((old) => posts.find((p) => p.id === old.id));
   $("#caption").textContent = posts.length
     ? "Случайная подборка · 2026"
-    : "Примеры оформления · ждём первые работы";
+    : state.opensIn ? opening : "Примеры оформления · ждём первые работы";
   slide(0);
 }
 function slide(step) {
@@ -212,6 +214,8 @@ async function api(url, data) {
 }
 async function refresh() {
   state = await api("/api");
+  clearTimeout(openingTimer);
+  if(state.opensIn) openingTimer=setTimeout(()=>refresh().catch(console.error), Math.min(2147483647, state.opensIn*1000+300));
   posts = state.posts
     .filter((p) => p.year === 2026)
     .map((p) => ({
@@ -241,7 +245,7 @@ async function refresh() {
     (state.demo ? " · Включены демо-работы" : "");
   render();
   if (!posts.length)
-    $("#grid").textContent = "Здесь появятся первые одобренные работы.";
+    $("#grid").textContent = state.opensIn ? opening : "Здесь появятся первые одобренные работы.";
   if (state.bot)
     $("#stats").innerHTML +=
       `<br><a href="https://t.me/${state.bot}" rel="noopener" target="_blank">Отправить арт через Telegram ↗</a>`;
@@ -306,7 +310,7 @@ document.querySelectorAll(".rules").forEach(
 <b>${stages[state.phase]}</b><p>Войди через Telegram и выбери ник. Для обмена отправь пожелание и дождись одобрения. После жеребьёвки в кабинете появится получатель.</p>
 <p>Загрузи подарок через «Отправить подарок». Его увидят все после раскрытия.</p>
 <p>Уже есть номер из лички? Напиши боту в Telegram. Он подставит номер по твоему @username или попросит ввести его вручную. Анкета в боте отправляет обычный пост на модерацию. Для тайного подарка используй кабинет.</p>
-<p>Хочешь просто показать работу? Выбери «Предложить пост». Такие работы публикуются сразу после проверки. Участие в обмене для этого не нужно.</p>
+<p>Хочешь просто показать работу? Выбери «Предложить пост». Одобренные работы публикуются с 1 января 2027 года, 00:00 МСК. Участие в обмене для этого не нужно.</p>
 <p class="muted">Рулетка открывает случайный пост из текущей подборки. Избранное хранится в браузере.</p>`)),
 );
 function form(title, fields, url, label, done = () => message("Готово!")) {
@@ -377,7 +381,7 @@ function upload(mode) {
  <textarea name="note" maxlength="250" placeholder="Описание, пожелания · до 250 символов"></textarea>
  <input required type="file" name="art" multiple accept="image/jpeg,image/png,image/webp">
  <p class="muted">До 6 изображений, 8 МиБ и 12 Мп каждое. Всего до 24 МиБ. Загружай работы с разрешения автора.</p>
- <p>${mode === "gift" ? "Скрыто до раскрытия подарков." : direct ? "Пост появится в галерее сразу." : "После одобрения пост сразу увидят все."}</p>`,
+ <p>${mode === "gift" ? "Скрыто до раскрытия подарков." : state.opensIn ? opening : direct ? "Пост появится в галерее сразу." : "После одобрения пост сразу увидят все."}</p>`,
     "/submit",
     direct ? "Опубликовать" : "На проверку",
     () => message(direct ? "Опубликовано" : "Отправлено на проверку"),
@@ -502,21 +506,22 @@ async function panel() {
       (r) => message("Загружено ников — " + r.count),
     ),
   );
-  on("#tickets", () => {
+  function manageTickets(uid) {
+    const tickets=data.tickets.filter(t=>!uid||t.uid===uid);
     show(
       "<h2>Номера участников</h2><p>Перед одобрением сверь Telegram ID с организатором.</p>" +
-        (data.tickets
+        (tickets
           .map(
             (t, i) =>
               `<div class="item"><b>№${t.number} · ${e(t.name || "Без профиля")}</b> Telegram ID ${t.tg} ${t.status === "pending" ? `<button id="approve${i}">Подтвердить</button>` : "Подтверждён"}<button id="reset${i}">${t.status === "pending" ? "Отклонить" : "Отвязать"}</button></div>`,
           )
           .join("") || "Здесь пока пусто"),
     );
-    data.tickets.forEach((t, i) =>
+    tickets.forEach((t, i) =>
       ["approve", "reset"].forEach((action) =>
         on("#" + action + i, () =>
           form(
-            (action === "approve" ? "Подтвердить" : "Отвязать") +
+            (action === "approve" ? "Подтвердить" : t.status==="pending"?"Отклонить":"Отвязать") +
               " №" +
               t.number +
               "?",
@@ -528,14 +533,16 @@ async function panel() {
         ),
       ),
     );
-  });
+  }
+  on("#tickets",()=>manageTickets());
   list.forEach((x, i) => {
     const u = personNumber(x);
     if (u?.number)
       $("#review" + i).insertAdjacentHTML(
         "beforebegin",
-        `<b>Участник №${u.number}${u.ticket_status === "pending" ? " · номер на проверке" : ""}</b>`,
+        `<button id="manage${i}">Участник №${u.number}${u.ticket_status === "pending" ? " · проверить" : " · управление"} →</button>`,
       );
+    if(u?.number) on("#manage"+i,()=>manageTickets(u.id));
   });
   for (const k in tabs)
     on("#t" + k, () => {
@@ -548,7 +555,7 @@ async function panel() {
       "Подтверждение",
       data.phase === "open"
         ? "Набор закроется. Повторить жеребьёвку нельзя."
-        : 'Подарки станут публичными. Приём подарков завершится.<label><input type="checkbox" name="partial">Открыть даже без всех подарков</label>',
+        : 'Подарки станут публичными не раньше 1 января 2027, 00:00 МСК. Приём подарков завершится.<label><input type="checkbox" name="partial">Открыть даже без всех подарков</label>',
       "/staff/" + (data.phase === "open" ? "draw" : "reveal"),
       "Подтвердить",
       () => modal.close(),
@@ -559,8 +566,9 @@ async function panel() {
       const route = "/staff/" + (x.images ? "post" : "user") + "/" + x.id + "/";
       if (tab === "people") {
         show(
-          `<h2>@${e(x.name)}</h2>${x.pic ? avatar(x.id) : ""}<button id="edit">Изменить профиль</button><button id="reset">Завершить все сеансы</button>`,
+          `<h2>@${e(x.name)}</h2>${x.pic ? avatar(x.id) : ""}${x.number?`<button class="blue" id="manageNumber">Номер №${x.number} · управление</button>`:""}<button id="edit">Изменить профиль</button><button id="reset">Завершить все сеансы</button>`,
         );
+        on("#manageNumber",()=>manageTickets(x.id));
         on("#edit", () => edit(x, true));
         on("#reset", () =>
           form(
