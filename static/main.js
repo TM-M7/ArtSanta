@@ -33,7 +33,7 @@ function show(html) {
   modal.scrollTop = 0;
 }
 $("#close").onclick = () => modal.close();
-modal.onclose = () => clearInterval(timer);
+modal.onclose = () => {clearInterval(timer);$("article video")?.pause()};
 modal.onclick = (e) => {
   if (e.target === modal) modal.close();
 };
@@ -52,6 +52,22 @@ let selection = [],
   signature = null;
 const opening="Открытие выставки · 1 января 2027 в 00:00 МСК";
 let openingTimer;
+let countdownTimer;
+function countdown(seconds) {
+  clearInterval(countdownTimer);
+  const clock = $("#countdown");
+  clock.textContent = "";
+  if (!seconds) return;
+  const end = Date.now() + seconds * 1000;
+  function tick() {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    clock.textContent = [Math.floor(left / 3600), Math.floor(left / 60) % 60, left % 60]
+      .map(n => String(n).padStart(2, "0")).join(":");
+    if (!left) clearInterval(countdownTimer);
+  }
+  countdownTimer = setInterval(tick, 1000);
+  tick();
+}
 function showcase() {
   $("#openingDate").hidden=!state.opensIn;
   $("#register").hidden=state.phase!=="open";
@@ -80,11 +96,11 @@ function slide(step) {
   const n = selection.length;
   current = (current + step + n) % n;
   const p = selection[current];
-  $("#cover").src = p.url;
+  $("#cover").src = p.types?.[0]==="video/mp4"?p.thumb:p.url;
   $("#cover").alt = p.title;
   $("#cover").classList.toggle("real", !!p.images);
   $("#by").textContent =
-    (p.images ? "Иллюстрация" : "Пример") + " · @" + p.author;
+    (p.types?.[0]==="video/mp4"?"Видео":p.types?.[0]==="image/gif"?"GIF":"Иллюстрация") + " · @" + p.author;
   $("#title").textContent = p.title;
   $("#for").textContent = p.target
     ? "Подарок для @" + p.target
@@ -204,6 +220,7 @@ async function api(url, data) {
 async function refresh() {
   state = await api("/api");
   clearTimeout(openingTimer);
+  countdown(state.opensIn);
   if(state.opensIn) openingTimer=setTimeout(()=>refresh().catch(console.error), Math.min(2147483647, state.opensIn*1000+300));
   posts = state.posts
     .filter((p) => p.year === 2026)
@@ -242,7 +259,8 @@ async function refresh() {
 }
 function detail(p, random = false, index = 0) {
   const urls = p.images?.map((i) => "/image/" + i) || [p.url];
-  show(`<a href="${urls[index]}" target="_blank" rel="noopener"><img src="${urls[index]}" alt="Открыть арт"></a>
+  const media=p.types?.[index]==="video/mp4" ? `<video controls playsinline preload="metadata" src="${urls[index]}"></video><a target="_blank" rel="noopener" href="${urls[index]}">Открыть видео ↗</a>` : `<a href="${urls[index]}" target="_blank" rel="noopener"><img src="${urls[index]}" alt="Открыть арт"></a>`;
+  show(`${media}
  ${urls.length > 1 ? `<div class="row"><button id="prev">←</button>${index + 1} / ${urls.length}<button id="next">→</button></div>` : ""}
  <h2><button id="artist">@${e(p.author)}</button></h2>
  ${p.target ? "Подарок для @" + e(p.target) : p.images ? "" : "Демо-арт"}<p>${e(p.note)}</p>
@@ -368,8 +386,8 @@ function upload(mode) {
  <input type="hidden" name="${mode}" value="1">
  ${mode === "gift" ? "" : '<b>Кому вы сделали подарок?</b><input required name="dedication" maxlength="33" placeholder="Ник получателя">'}
  <textarea name="note" maxlength="250" placeholder="Описание, пожелания · до 250 символов"></textarea>
- <input required type="file" name="art" multiple accept="image/jpeg,image/png,image/webp">
- <p class="muted">До 6 изображений, 8 МиБ и 12 Мп каждое. Всего до 24 МиБ. Загружай работы с разрешения автора.</p>
+ <input required type="file" name="art" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,.gif,.mp4">
+ <p class="muted">До 6 работ в JPG, PNG, WebP, GIF или MP4 (H.264). До 8 МиБ и 12 Мп на файл. Всего до 24 МиБ. Загружай работы с разрешения автора.</p>
  <p>${mode === "gift" ? "Скрыто до раскрытия подарков." : state.opensIn ? opening : direct ? "Пост появится в галерее сразу." : "После одобрения пост сразу увидят все."}</p>`,
     "/submit",
     direct ? "Опубликовать" : "На проверку",
@@ -573,7 +591,7 @@ async function panel() {
         "@" + e(x.name || x.author),
         x.images
           ? `${x.gift ? "" : '<input name="dedication" maxlength="33" placeholder="Кому вы сделали подарок?">'}<textarea maxlength="250" name="note">${e(x.note)}</textarea>
- ${x.images.map((j) => `<a href="/image/${j}" target="_blank" rel="noopener"><img src="/image/${j}?small" alt="Посмотреть"></a><label><input type="checkbox" name="remove" value="${j}">Удалить этот арт</label>`).join("")}`
+ ${x.images.map((j) => `<a href="/image/${j}" target="_blank" rel="noopener"><img src="/image/${j}?small" alt="Посмотреть"><span>Открыть ↗</span></a><label><input type="checkbox" name="remove" value="${j}">Удалить этот арт</label>`).join("")}`
           : "<p>" + e(x.wish) + "</p>",
         route + "approved",
         tab === "works" ? "Сохранить" : "Одобрить",
