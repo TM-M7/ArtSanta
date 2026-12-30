@@ -255,3 +255,23 @@ class Exchange(unittest.TestCase):
             with patch.object(app, "now", return_value=opening):
                 self.assertEqual(len(self.guest.get("/api").json["posts"]), 2)
                 self.assertEqual(self.guest.get("/image/1").status_code, 200)
+
+    def test_animation(self):
+        from PIL import Image
+
+        f = io.BytesIO()
+        Image.new("RGB", (20, 20), "red").save(
+            f,
+            "GIF",
+            save_all=True,
+            append_images=[Image.new("RGB", (20, 20), "blue")],
+            duration=100,
+        )
+        f.seek(0)
+        a = self.login(100)
+        self.post(a, "/submit", 400, art=(io.BytesIO(b"0000ftypjunk"), "bad.mp4"))
+        self.post(a, "/submit", art=[(f, "animation.gif"), self.art()])
+        self.assertEqual(self.guest.get("/image/1").status_code, 404)
+        self.assertEqual(a.get("/image/1").mimetype, "image/gif")
+        self.assertEqual(a.get("/image/1?small").mimetype, "image/webp")
+        self.assertEqual(Image.open(io.BytesIO(a.get("/image/1").data)).n_frames, 2)

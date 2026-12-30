@@ -10,7 +10,9 @@ from urllib.request import Request, urlopen
 
 
 def username(value):
-    value = re.sub(r"^(?:-\s*)?@|^https?://t\.me/", "", value.strip(), flags=re.IGNORECASE)
+    value = re.sub(
+        r"^(?:-\s*)?@|^https?://t\.me/", "", value.strip(), flags=re.IGNORECASE
+    )
     return value.lower() if re.fullmatch(r"[a-zA-Z0-9_]{4,32}", value) else None
 
 
@@ -65,7 +67,10 @@ def fetch_image(token, file_id):
     item = telegram_call(token, "getFile", file_id=file_id)
     path = item.get("file_path", "")
     if (
-        not re.fullmatch(r"(photos|documents)/[a-zA-Z0-9_.-]+", path)
+        not re.fullmatch(
+            r"(photos|documents|videos|animations|video|animation)/[a-zA-Z0-9_.-]+",
+            path,
+        )
         or item.get("file_size", 0) > 8 * 1024**2
     ):
         raise ValueError

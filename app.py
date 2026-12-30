@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, Response, abort, g, request
+from flask import send_file, Flask, Response, abort, g, request
 from PIL import Image, ImageOps
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import HTTPException
@@ -476,16 +476,28 @@ def questionnaire(msg, tg, text, t):
             tg,
         )
         return ask(
-            "3/3. Пришли от 1 до 6 изображений как фото или файл JPG, PNG, WebP. До 8 МиБ и 12 Мп каждое, всего до 24 МиБ. Затем нажми «На проверку». Публикация после одобрения, не раньше 00:00 МСК 1 января 2027."
+            "3/3. Пришли от 1 до 6 работ. Подойдут JPG, PNG, WebP, GIF или MP4 (H.264). До 8 МиБ и 12 Мп каждое, всего до 24 МиБ. Затем нажми «На проверку». Публикация после одобрения, не раньше 00:00 МСК 1 января 2027."
         )
     files = json.loads(draft["files"])
     if text != done:
-        item = (msg.get("photo") or [msg.get("document", {})])[-1]
+        item = (
+            msg.get("animation")
+            or msg.get("video")
+            or (msg.get("photo") or [msg.get("document", {})])[-1]
+        )
         if not item.get("file_id") or (
             "document" in msg
-            and item.get("mime_type") not in ("image/png", "image/jpeg", "image/webp")
+            and item.get("mime_type")
+            not in (
+                "image/png",
+                "image/jpeg",
+                "image/webp",
+                "image/gif",
+                "video/mp4",
+                "application/octet-stream",
+            )
         ):
-            return ask("Пришли изображение в JPG, PNG или WebP.", done)
+            return ask("Пришли JPG, PNG, WebP, GIF или MP4 (H.264).", done)
         if (
             len(files) >= 6
             or item.get("file_size", 0) > 8 * 1024**2
@@ -708,12 +720,94 @@ def encode(im, size):
     return buf.getvalue()
 
 
+def boxes(data):
+    while data:
+        if len(data) < 8:
+            raise ValueError
+        n = int.from_bytes(data[:4], "big")
+        header = 8
+        if n == 1:
+            n = int.from_bytes(data[8:16], "big")
+            header = 16
+        elif not n:
+            n = len(data)
+        if not header <= n <= len(data):
+            raise ValueError
+        yield bytes(data[4:8]), data[header:n]
+        data = data[n:]
+
+
+def mp4_preview(raw):
+    # Read the ISO BMFF video sample description without decoding untrusted video on the host.
+    def child(data, kind):
+        for key, payload in boxes(data):
+            if key == kind:
+                return payload
+        raise ValueError
+
+    data = memoryview(raw)
+    if len(child(data, b"ftyp")) < 8 or not child(data, b"mdat"):
+        raise ValueError
+    for kind, track in boxes(child(data, b"moov")):
+        if kind != b"trak":
+            continue
+        media = child(track, b"mdia")
+        if child(media, b"hdlr")[8:12] != b"vide":
+            continue
+        table = child(child(media, b"minf"), b"stbl")
+        description = child(table, b"stsd")
+        for codec, sample in boxes(description[8:]):
+            if codec not in (b"avc1", b"avc3") or len(sample) < 86:
+                continue
+            width = int.from_bytes(sample[24:26], "big")
+            height = int.from_bytes(sample[26:28], "big")
+            if (
+                not width
+                or not height
+                or width * height > 12000000
+                or not child(sample[78:], b"avcC")
+            ):
+                raise ValueError
+            from PIL import ImageDraw
+
+            cover = Image.new("RGB", (440, 360), "#123c33")
+            draw = ImageDraw.Draw(cover)
+            draw.ellipse((154, 87, 286, 219), outline="#ffdfa1", width=4)
+            draw.polygon([(204, 120), (204, 186), (255, 153)], fill="#ffdfa1")
+            draw.text((220, 263), "MP4", anchor="mm", fill="white", font_size=28)
+            return encode(cover, 440)
+    raise ValueError
+
+
+def media_type(header):
+    if header[4:8] == b"ftyp":
+        return "video/mp4"
+    if header[:3] == b"GIF":
+        return "image/gif"
+    return "image/webp"
+
+
 def decode(file, avatar=False):
     try:
         if file.stream.seek(0, 2) > 8 * 1024**2:
             raise ValueError
         file.stream.seek(0)
-        with Image.open(file.stream, formats=["JPEG", "PNG", "WEBP"]) as im:
+        raw = file.stream.read()
+        if not avatar and raw[4:8] == b"ftyp":
+            return raw, mp4_preview(raw)
+        with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG", "WEBP", "GIF"]) as im:
+            if im.format == "GIF" and not avatar:
+                if im.width * im.height > 12000000 or not raw.endswith(b";"):
+                    raise ValueError
+                thumb = encode(im.convert("RGBA"), 440)
+                for frame in range(1, 501):
+                    try:
+                        im.seek(frame)
+                    except EOFError:
+                        return raw, thumb
+                    if frame == 500 or im.width * im.height * (frame + 1) > 150000000:
+                        raise ValueError
+                raise ValueError
             if im.width * im.height > 12000000 or getattr(im, "is_animated", False):
                 raise ValueError
             im.thumbnail((1800, 1800))
@@ -722,8 +816,20 @@ def decode(file, avatar=False):
             if avatar:
                 return encode(im, 192)
             return encode(im, 1800), encode(im, 440)
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
-        abort(400, "Нужен статичный JPG, PNG или WebP до 8 МиБ и 12 Мп.")
+    except (
+        OSError,
+        SyntaxError,
+        ValueError,
+        IndexError,
+        EOFError,
+        Image.DecompressionBombError,
+    ):
+        abort(
+            400,
+            "Для аватара нужен статичный JPG, PNG или WebP."
+            if avatar
+            else "Проверь файл. Поддерживаются JPG, PNG, WebP, GIF до 500 кадров и MP4 (H.264), до 8 МиБ и 12 Мп.",
+        )
 
 
 def quota():
@@ -839,9 +945,11 @@ def posts(where, *args):
         *args,
     )
     for p in result:
-        p["images"] = [
-            r[0] for r in run("SELECT id FROM image WHERE pid=? ORDER BY id", p["id"])
-        ]
+        files = run(
+            "SELECT id,substr(art,1,8) FROM image WHERE pid=? ORDER BY id", p["id"]
+        ).fetchall()
+        p["images"] = [r[0] for r in files]
+        p["types"] = [media_type(r[1]) for r in files]
     return result
 
 
@@ -909,7 +1017,14 @@ def image(i):
         now() >= OPEN_AT,
         stage(),
     )
-    return webp(row and row[0])
+    if not row:
+        abort(404)
+    mime = media_type(row[0])
+    if mime == "video/mp4":
+        return send_file(
+            io.BytesIO(row[0]), mimetype=mime, conditional=True, download_name="art.mp4"
+        )
+    return Response(row[0], mimetype=mime)
 
 
 @app.get("/staff")
