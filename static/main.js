@@ -285,14 +285,22 @@ function readSpins() {
 }
 function chance() {
   const n = readSpins();
+  if (boost.checked) return 70;
   return 20 + 20 * n / (20 + n);
 }
 const odds = () => "Шанс мема · " + chance().toLocaleString("ru", {maximumFractionDigits:2}) + "%";
-const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза","Ну почему?!","Пляжный сезон","Кого-то уволят","Аниме-критик","Саня, это точно Пермь?","Михалыч","Красная куртка","Языки в желе","Вход через MAX","Отряд Дятлов","Сисёнок","Улыбка на миллион","Рофлы для начинающих","Спокойно","Техника плавания","Прекрасный день","Дресс-код","Рыба и ручка","Остынь","Новая причёска","Лисы в играх","Инь и ян","Диагноз"];
+const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза","Ну почему?!","Пляжный сезон","Кого-то уволят","Аниме-критик","Саня, это точно Пермь?","Михалыч","Красная куртка","Языки в желе","Вход через MAX","Отряд Дятлов","Сисёнок","Улыбка на миллион","Рофлы для начинающих","Спокойно","Техника плавания","Прекрасный день","Дресс-код","Рыба и ручка","Остынь","Новая причёска","Лисы в играх","Инь и ян","Диагноз","Наказан","Холодный стетоскоп","Выкур собак","Я у мамы инженер","Как завести лиса","Кибербезопасность","Зимний лес","Э.","HornPub","Фу, покажи"];
 const memeToggle = $("#memes");
 const memeKey = "artsanta.memes";
 try { memeToggle.checked = localStorage.getItem(memeKey) !== "off"; } catch {}
+const boost = $("#boost");
+try { boost.checked = localStorage.getItem("artsanta.boost") === "on"; } catch {}
+boost.disabled = !memeToggle.checked;
+boost.onchange = () => {
+  try { localStorage.setItem("artsanta.boost", boost.checked ? "on" : "off"); } catch {}
+};
 memeToggle.onchange = () => {
+  boost.disabled = !memeToggle.checked;
   try { localStorage.setItem(memeKey, memeToggle.checked ? "on" : "off"); } catch {}
 };
 const historyKey = "artsanta.drops.2026";
@@ -311,21 +319,37 @@ function weightedPick(items) {
   let target = Math.random() * weights.reduce((sum,w) => sum + w,0);
   return items.find((item,i) => (target -= weights[i]) < 0) || items.at(-1);
 }
+const cycleKey = "artsanta.cycle.2026";
+let cycle = {seen:bonusNames.map((_,i)=>i).filter(i=>drops["m:"+i]), recent:[]};
+try {
+  const saved = JSON.parse(localStorage.getItem(cycleKey));
+  if (Array.isArray(saved?.seen) && Array.isArray(saved.recent)) cycle = saved;
+} catch {}
+function nextMeme(memes) {
+  const unseen = memes.filter(m=>!cycle.seen.includes(m.id));
+  const pool = unseen.length ? unseen : memes;
+  const fresh = pool.filter(m=>!cycle.recent.includes(m.id));
+  return weightedPick(fresh.length ? fresh : pool);
+}
 function spin() {
   if (!filtered.length) return;
   const roll = chance();
   const enabled = memeToggle.checked;
   const bonus = enabled && Math.random() * 100 < roll;
-  const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+
   const memes = bonusNames.map((name,id) => {
     return {id, thumb: "/static/bonus"+id+".webp", special:true};
   });
-  const winner = weightedPick(bonus ? memes : filtered);
+  const winner = bonus ? nextMeme(memes) : weightedPick(filtered);
   const reveal = () => {
     const key = dropKey(winner);
     drops[key] = (Number(drops[key]) || 0) + 1;
     try { localStorage.setItem(historyKey,JSON.stringify(drops)); } catch {}
     if (!bonus) return detail(winner,true);
+    if (cycle.seen.length >= memes.length) cycle.seen = [];
+    cycle.seen.push(winner.id);
+    cycle.recent = [...cycle.recent.slice(-7), winner.id];
+    try { localStorage.setItem(cycleKey, JSON.stringify(cycle)); } catch {}
     const media = winner.id === 9
       ? '<video muted loop autoplay playsinline controls src="/static/bonus9.mp4"></video>'
       : '<img src="'+winner.thumb+'" alt="'+bonusNames[winner.id]+'">';
@@ -335,8 +359,12 @@ function spin() {
   spins++;
   try {localStorage.setItem(spinKey,String(spins))} catch {}
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return reveal();
+  const previews = memes.filter(m=>m!==winner && !cycle.recent.includes(m.id));
+  let works = filtered.filter(m=>m!==winner);
   const cards = Array.from({length:25},(_,i) => {
-    const item = i===21 ? winner : enabled && i%5===2 ? pick(memes) : pick(filtered);
+    if (!works.length) works = filtered.slice();
+    const pool = enabled && (boost.checked ? i*7%10<7 : i%5===2) ? previews : works;
+    const item = i===21 ? winner : pool.splice(Math.floor(Math.random()*pool.length),1)[0];
     return '<img alt="" class="'+(item.special?'rare':'')+'" src="'+(item.thumb||item.url)+'">';
   });
   show('<h2>Рулетка подарков</h2><div class="caseWindow" aria-hidden="true"><div class="strip">'+cards.join("")+'</div></div><small>'+(enabled ? 'Шанс мема · '+roll.toLocaleString("ru",{maximumFractionDigits:2})+'%' : 'Только работы участников')+'</small>');
@@ -366,7 +394,7 @@ document.querySelectorAll(".rules").forEach(
 <p>Загрузи подарок через «Отправить подарок». Его увидят все после раскрытия.</p>
 <p>Уже есть номер из лички? Напиши боту в Telegram. Он подставит номер по твоему @username или попросит ввести его вручную. Анкета в боте отправляет обычный пост на модерацию. Для тайного подарка используй кабинет.</p>
 <p>Хочешь просто показать работу? Выбери «Предложить пост». Одобренные работы публикуются с 1 января 2027 года, 00:00 МСК. Участие в обмене для этого не нужно.</p>
-<p class="muted">Рулетка выбирает работу из подборки или бонусный мем. Шанс мема растёт с 20% с каждой прокруткой и сохраняется в браузере. Избранное хранится в браузере.</p>`)),
+<p class="muted">Рулетка выбирает работу из подборки или бонусный мем. Шанс мема растёт с 20% или фиксируется на 70% по галочке. Мемы выпадают без повторов до конца подборки. Настройки и история сохраняются в браузере. Избранное хранится в браузере.</p>`)),
 );
 function form(title, fields, url, label, done = () => message("Готово!")) {
   show(
