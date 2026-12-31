@@ -288,18 +288,43 @@ function chance() {
   return 20 + 20 * n / (20 + n);
 }
 const odds = () => "Шанс мема · " + chance().toLocaleString("ru", {maximumFractionDigits:2}) + "%";
-const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза","Ну почему?!","Пляжный сезон","Кого-то уволят","Аниме-критик","Саня, это точно Пермь?","Михалыч","Красная куртка","Языки в желе","Вход через MAX","Отряд Дятлов","Сисёнок","Улыбка на миллион","Рофлы для начинающих"];
+const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза","Ну почему?!","Пляжный сезон","Кого-то уволят","Аниме-критик","Саня, это точно Пермь?","Михалыч","Красная куртка","Языки в желе","Вход через MAX","Отряд Дятлов","Сисёнок","Улыбка на миллион","Рофлы для начинающих","Спокойно","Техника плавания","Прекрасный день","Дресс-код","Рыба и ручка","Остынь","Новая причёска","Лисы в играх","Инь и ян","Диагноз"];
+const memeToggle = $("#memes");
+const memeKey = "artsanta.memes";
+try { memeToggle.checked = localStorage.getItem(memeKey) !== "off"; } catch {}
+memeToggle.onchange = () => {
+  try { localStorage.setItem(memeKey, memeToggle.checked ? "on" : "off"); } catch {}
+};
+const historyKey = "artsanta.drops.2026";
+const drops = Object.create(null);
+try {
+  Object.assign(drops, JSON.parse(localStorage.getItem(historyKey) || "{}"));
+} catch {}
+function dropKey(item) {
+  return (item.special ? "m:" : "a:") + item.id;
+}
+function weightedPick(items) {
+  const weights = items.map(item => {
+    const n = drops[dropKey(item)];
+    return Number.isSafeInteger(n) && n > 0 ? 1 / (1 + 3*n) : 1;
+  });
+  let target = Math.random() * weights.reduce((sum,w) => sum + w,0);
+  return items.find((item,i) => (target -= weights[i]) < 0) || items.at(-1);
+}
 function spin() {
   if (!filtered.length) return;
   const roll = chance();
-  const bonus = Math.random() * 100 < roll;
+  const enabled = memeToggle.checked;
+  const bonus = enabled && Math.random() * 100 < roll;
   const pick = arr => arr[Math.floor(Math.random()*arr.length)];
-  const meme = () => {
-    const id = Math.floor(Math.random()*bonusNames.length);
+  const memes = bonusNames.map((name,id) => {
     return {id, thumb: "/static/bonus"+id+".webp", special:true};
-  };
-  const winner = bonus ? meme() : pick(filtered);
+  });
+  const winner = weightedPick(bonus ? memes : filtered);
   const reveal = () => {
+    const key = dropKey(winner);
+    drops[key] = (Number(drops[key]) || 0) + 1;
+    try { localStorage.setItem(historyKey,JSON.stringify(drops)); } catch {}
     if (!bonus) return detail(winner,true);
     const media = winner.id === 9
       ? '<video muted loop autoplay playsinline controls src="/static/bonus9.mp4"></video>'
@@ -311,10 +336,10 @@ function spin() {
   try {localStorage.setItem(spinKey,String(spins))} catch {}
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return reveal();
   const cards = Array.from({length:25},(_,i) => {
-    const item = i===21 ? winner : i%5===2 ? meme() : pick(filtered);
+    const item = i===21 ? winner : enabled && i%5===2 ? pick(memes) : pick(filtered);
     return '<img alt="" class="'+(item.special?'rare':'')+'" src="'+(item.thumb||item.url)+'">';
   });
-  show('<h2>Рулетка подарков</h2><div class="caseWindow" aria-hidden="true"><div class="strip">'+cards.join("")+'</div></div><small>Шанс мема · '+roll.toLocaleString("ru",{maximumFractionDigits:2})+'%</small>');
+  show('<h2>Рулетка подарков</h2><div class="caseWindow" aria-hidden="true"><div class="strip">'+cards.join("")+'</div></div><small>'+(enabled ? 'Шанс мема · '+roll.toLocaleString("ru",{maximumFractionDigits:2})+'%' : 'Только работы участников')+'</small>');
   timer = setTimeout(reveal, 2450);
 }
 on("#spin", spin);

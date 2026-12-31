@@ -935,3 +935,12 @@ article video{display:block;width:100%;max-height:58vh;background:#081e19;border
 .jackpot img{display:block;background:#102c29}
 @media(prefers-reduced-motion:no-preference){.jackpot{animation:prize .36s ease-out}}
 @keyframes prize{from{opacity:0;transform:scale(.88) rotate(-2deg)}}
+#gallery .memeSwitch{display:flex;align-items:center;gap:10px;width:fit-content;margin:6px 0 12px auto;cursor:pointer;font-size:15px;min-height:44px;color:inherit}
+#memes{appearance:none;display:block;width:46px;height:26px;padding:3px;border:0;border-radius:20px;background:#73827f;cursor:pointer;margin:0}
+#memes:checked{background:#e8bc65}
+#memes:before{content:"";display:block;width:20px;height:20px;border-radius:50%;background:white;transition:transform .18s}
+#memes:checked:before{transform:translateX(20px);background:#143c33}
+#memes:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+#memes+span{min-width:42px}
+#memes+span:after{content:"Выкл"}
+#memes:checked+span:after{content:"Вкл"}
