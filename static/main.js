@@ -274,25 +274,48 @@ function detail(p, random = false, index = 0) {
   on("#again", () => (filtered.length ? spin() : modal.close()));
   on("#artist", () => artist(p));
 }
+const spinKey = "artsanta.spins.2026";
+let spins = 0;
+function readSpins() {
+  try {
+    const saved = Number(localStorage.getItem(spinKey));
+    if (Number.isSafeInteger(saved)) spins = Math.max(saved, spins);
+  } catch {}
+  return spins;
+}
+function chance() {
+  const n = readSpins();
+  return 20 + 20 * n / (20 + n);
+}
+const odds = () => "Шанс мема · " + chance().toLocaleString("ru", {maximumFractionDigits:2}) + "%";
+const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза"];
 function spin() {
-  const pick = () => filtered[Math.floor(Math.random() * filtered.length)];
-  const winner = pick();
-  if (
-    matchMedia("(prefers-reduced-motion: reduce)").matches ||
-    filtered.length === 1
-  )
-    return detail(winner, true);
-  show('<h2>Рулетка артов</h2><img class="rolling" alt="Выбираем работу…">');
-  let step = 0;
-  const frame = () => {
-    const p = pick();
-    $("article img").src = p.thumb || p.url;
+  if (!filtered.length) return;
+  const roll = chance();
+  const bonus = Math.random() * 100 < roll;
+  const pick = arr => arr[Math.floor(Math.random()*arr.length)];
+  const meme = () => {
+    const id = Math.floor(Math.random()*bonusNames.length);
+    return {id, thumb: "/static/bonus"+id+".webp", special:true};
   };
-  frame();
-  timer = setInterval(() => {
-    if (++step === 12) return detail(winner, true);
-    frame();
-  }, 125);
+  const winner = bonus ? meme() : pick(filtered);
+  const reveal = () => {
+    if (!bonus) return detail(winner,true);
+    const media = winner.id === 9
+      ? '<video muted loop autoplay playsinline controls src="/static/bonus9.mp4"></video>'
+      : '<img src="'+winner.thumb+'" alt="'+bonusNames[winner.id]+'">';
+    show('<h2>✦ Редкий мем</h2><div class="jackpot">'+media+'</div><p>Бонус вне конкурса · '+bonusNames[winner.id]+'</p><button id="again" class="red">Крутить ещё</button><small>'+odds()+' на следующей прокрутке</small>');
+    on("#again",spin);
+  };
+  spins++;
+  try {localStorage.setItem(spinKey,String(spins))} catch {}
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return reveal();
+  const cards = Array.from({length:25},(_,i) => {
+    const item = i===21 ? winner : i%5===2 ? meme() : pick(filtered);
+    return '<img alt="" class="'+(item.special?'rare':'')+'" src="'+(item.thumb||item.url)+'">';
+  });
+  show('<h2>Рулетка подарков</h2><div class="caseWindow" aria-hidden="true"><div class="strip">'+cards.join("")+'</div></div><small>Шанс мема · '+roll.toLocaleString("ru",{maximumFractionDigits:2})+'%</small>');
+  timer = setTimeout(reveal, 2450);
 }
 on("#spin", spin);
 $("#search").oninput = render;
@@ -318,7 +341,7 @@ document.querySelectorAll(".rules").forEach(
 <p>Загрузи подарок через «Отправить подарок». Его увидят все после раскрытия.</p>
 <p>Уже есть номер из лички? Напиши боту в Telegram. Он подставит номер по твоему @username или попросит ввести его вручную. Анкета в боте отправляет обычный пост на модерацию. Для тайного подарка используй кабинет.</p>
 <p>Хочешь просто показать работу? Выбери «Предложить пост». Одобренные работы публикуются с 1 января 2027 года, 00:00 МСК. Участие в обмене для этого не нужно.</p>
-<p class="muted">Рулетка открывает случайный пост из текущей подборки. Избранное хранится в браузере.</p>`)),
+<p class="muted">Рулетка выбирает работу из подборки или бонусный мем. Шанс мема растёт с 20% с каждой прокруткой и сохраняется в браузере. Избранное хранится в браузере.</p>`)),
 );
 function form(title, fields, url, label, done = () => message("Готово!")) {
   show(
@@ -623,3 +646,4 @@ for (const btn of ["#profile", "#join"])
     return account();
   });
 refresh().catch((err) => message(err.message));
+
