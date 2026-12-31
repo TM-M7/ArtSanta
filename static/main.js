@@ -289,7 +289,7 @@ function chance() {
   return 20 + 20 * n / (20 + n);
 }
 const odds = () => "Шанс мема · " + chance().toLocaleString("ru", {maximumFractionDigits:2}) + "%";
-const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза","Ну почему?!","Пляжный сезон","Кого-то уволят","Аниме-критик","Саня, это точно Пермь?","Михалыч","Красная куртка","Языки в желе","Вход через MAX","Отряд Дятлов","Сисёнок","Улыбка на миллион","Рофлы для начинающих","Спокойно","Техника плавания","Прекрасный день","Дресс-код","Рыба и ручка","Остынь","Новая причёска","Лисы в играх","Инь и ян","Диагноз","Наказан","Холодный стетоскоп","Выкур собак","Я у мамы инженер","Как завести лиса","Кибербезопасность","Зимний лес","Э.","HornPub","Фу, покажи"];
+const bonusNames = ["Лев на заправке","Всем привет","Тайлер","Входящий с небес","Мы?","Внезапная проблема","Экспресс в Тоблеронистан","Кусь за бочок","Взгляд в пустоту","Чайная пауза","Ну почему?!","Пляжный сезон","Кого-то уволят","Аниме-критик","Саня, это точно Пермь?","Михалыч","Красная куртка","Языки в желе","Вход через MAX","Отряд Дятлов","Сисёнок","Улыбка на миллион","Рофлы для начинающих","Спокойно","Техника плавания","Прекрасный день","Дресс-код","Рыба и ручка","Остынь","Новая причёска","Лисы в играх","Инь и ян","Диагноз","Наказан","Холодный стетоскоп","Выкур собак","Я у мамы инженер","Как завести лиса","Кибербезопасность","Зимний лес","Э.","HornPub","Фу, покажи","Доктор Хаус"];
 const memeToggle = $("#memes");
 const memeKey = "artsanta.memes";
 try { memeToggle.checked = localStorage.getItem(memeKey) !== "off"; } catch {}
@@ -351,9 +351,21 @@ function spin() {
     cycle.recent = [...cycle.recent.slice(-7), winner.id];
     try { localStorage.setItem(cycleKey, JSON.stringify(cycle)); } catch {}
     const media = winner.id === 9
-      ? '<video muted loop autoplay playsinline controls src="/static/bonus9.mp4"></video>'
+      ? '<video loop playsinline controls src="/static/bonus9.mp4?v=29"></video>'
       : '<img src="'+winner.thumb+'" alt="'+bonusNames[winner.id]+'">';
     show('<h2>✦ Редкий мем</h2><div class="jackpot">'+media+'</div><p>Бонус вне конкурса · '+bonusNames[winner.id]+'</p><button id="again" class="red">Крутить ещё</button><small>'+odds()+' на следующей прокрутке</small>');
+    const clip = $("article .jackpot video");
+    if (clip) {
+      clip.play().catch(() => {
+        if (!clip.isConnected || !modal.open || !clip.paused) return;
+        const play = document.createElement("button");
+        play.id = "playSound";
+        play.textContent = "▶ Смотреть со звуком";
+        play.onclick = () => clip.play().catch(() => clip.focus());
+        clip.onplaying = () => play.remove();
+        clip.parentElement.after(play);
+      });
+    }
     on("#again",spin);
   };
   spins++;
@@ -699,4 +711,5 @@ for (const btn of ["#profile", "#join"])
     return account();
   });
 refresh().catch((err) => message(err.message));
+
 

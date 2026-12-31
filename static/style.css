@@ -945,3 +945,14 @@ article video{display:block;width:100%;max-height:58vh;background:#081e19;border
 #memes+span:after{content:"Выкл"}
 #memes:checked+span:after{content:"Вкл"}
 #gallery #boost{appearance:auto;width:20px;height:20px;padding:0;margin:0;accent-color:#e8bc65}#gallery .memeSwitch:has(#boost:disabled){opacity:.5;cursor:default}
+
+#gallery .memeSwitch,#spin,#again,#playSound {
+  color:#000;background:#f6eacb;border:2px solid #000;border-radius:28px;
+  padding:10px 16px;font-weight:700;
+}
+#gallery .memeSwitch:hover,#spin:hover,#again:hover,#playSound:hover{background:#fff}
+#gallery #memes{background:#fff;box-shadow:0 0 0 2px #000}
+#gallery #memes:checked{background:#e8bc65}
+#gallery #memes:before{background:#000}
+#gallery #boost{accent-color:#000;color-scheme:light;outline:1px solid #000}
+#playSound{margin:8px auto;display:block}
